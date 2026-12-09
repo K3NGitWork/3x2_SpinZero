@@ -7,6 +7,7 @@ from spinzero.ha_client import apply_entities_event, build_entities, service_for
 def test_websocket_url():
     assert websocket_url("http://ha.local:8123") == "ws://ha.local:8123/api/websocket"
     assert websocket_url("https://ha.example.com") == "wss://ha.example.com/api/websocket"
+    assert websocket_url("http://homeassistant.local/") == "ws://homeassistant.local/api/websocket"
     with pytest.raises(ValueError):
         websocket_url("ha.local")
 

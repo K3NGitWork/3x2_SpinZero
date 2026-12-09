@@ -58,7 +58,8 @@ class AuthError(Exception):
 
 
 def websocket_url(base_url: str) -> str:
-    """http://host:8123 -> ws://host:8123/api/websocket."""
+    """http://host:8123 -> ws://host:8123/api/websocket (a trailing slash is fine)."""
+    base_url = base_url.strip().rstrip("/")
     if base_url.startswith("https://"):
         return "wss://" + base_url[len("https://") :] + "/api/websocket"
     if base_url.startswith("http://"):
