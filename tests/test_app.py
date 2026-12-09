@@ -112,3 +112,31 @@ def test_shutdown_fits_the_budget():
     start = time.monotonic()
     asyncio.run(_run(script))
     assert time.monotonic() - start < 0.1 + 2.0 + 0.5
+
+
+def test_platter_spins_up_with_the_arm():
+    import time as _t
+
+    from spinzero.mock import MockSendspin
+    from spinzero.state import AppState
+    from spinzero.ui import ARM_FRAMES, SPIN_RPM, Renderer
+
+    s = AppState()
+    MockSendspin(s).load_static(0, playing=True)
+    r = Renderer()
+    wall = _t.localtime()
+    t, angles = 0.0, []
+    for _ in range(ARM_FRAMES + 10):
+        r.render(s, now=t, wall=wall)
+        angles.append(r._anim.spin_deg)  # noqa: SLF001
+        t += 0.05
+    steps = [(b - a) % 360 for a, b in zip(angles, angles[1:])]
+    assert steps[0] < steps[ARM_FRAMES // 2] < steps[-1]  # accelerates while the arm moves in
+    assert abs(steps[-1] - SPIN_RPM * 6 * 0.05) < 0.01  # then full speed
+    s.update(playback="paused")
+    for _ in range(ARM_FRAMES + 2):
+        r.render(s, now=t, wall=wall)
+        t += 0.05
+    before = r._anim.spin_deg  # noqa: SLF001
+    r.render(s, now=t + 1, wall=wall)
+    assert r._anim.spin_deg == before  # stopped once the arm is parked  # noqa: SLF001

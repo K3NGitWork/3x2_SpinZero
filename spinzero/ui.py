@@ -300,9 +300,13 @@ class Renderer:
         if a.arm_frame != target:
             a.arm_frame += 1 if target > a.arm_frame else -1
             self.animating = True
-        if playing and a.spin_at is not None:
-            a.spin_deg = (a.spin_deg + (now - a.spin_at) * SPIN_RPM * 6) % 360
-        a.spin_at = now if playing else None
+        # The platter spins up while the arm swings in and coasts down while it
+        # swings out: speed follows the arm's travel, eased, so it never jumps.
+        travel = a.arm_frame / (ARM_FRAMES - 1)
+        speed = SPIN_RPM * 6 * travel * travel * (3 - 2 * travel)  # deg/s, smoothstep
+        if speed > 0 and a.spin_at is not None:
+            a.spin_deg = (a.spin_deg + (now - a.spin_at) * speed) % 360
+        a.spin_at = now if speed > 0 else None
         marker = int(a.spin_deg / 360 * MARKER_FRAMES) % MARKER_FRAMES
 
         key = (s.artwork_version, a.arm_frame, marker)
