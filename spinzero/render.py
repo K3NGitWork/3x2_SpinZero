@@ -66,6 +66,7 @@ def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
 
 @functools.cache
 def asset(name: str) -> Image.Image:
+    """Load a PNG from assets/ once. Callers must not draw on the result."""
     img = Image.open(ASSETS / name)
     img.load()
     return img
@@ -85,8 +86,8 @@ def tinted(icon: str, px: int, color: Color) -> Image.Image:
 class Canvas:
     """A 320x170 RGB frame with the drawing helpers the screens need."""
 
-    def __init__(self) -> None:
-        self.image = Image.new("RGB", (WIDTH, HEIGHT), BG)
+    def __init__(self, width: int = WIDTH, height: int = HEIGHT) -> None:
+        self.image = Image.new("RGB", (width, height), BG)
         self.draw = ImageDraw.Draw(self.image)
 
     # -- shapes -----------------------------------------------------------

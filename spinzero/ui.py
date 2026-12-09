@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 KEY_X = (49, 105, 161, 217, 273)
 KEY_BAR_TOP = 136
 ARM_FRAMES = 18
+MARKER_FRAMES = 72  # pre-rendered positions of the spinning 12 o'clock marker
+SPIN_RPM = 33.3
+STACK_X, STACK_Y, STACK_W, STACK_H = 10, 25, 98, 96  # turntable + art + arm layers
 MARQUEE_DELAY_S = 1.5
 MARQUEE_SPEED = 30.0  # px/s
 MARQUEE_PAUSE_S = 2.0
@@ -46,6 +49,8 @@ class _Anim:
     title: str | None = None
     title_since: float = 0.0
     dots_epoch: float = field(default_factory=time.monotonic)
+    spin_deg: float = 0.0
+    spin_at: float | None = None
 
 
 class Renderer:
@@ -56,6 +61,10 @@ class Renderer:
         self.ha_enabled = ha_enabled
         self._seek_step_s = seek_step_s
         self._art_cache: tuple[int, Image.Image | None] = (-1, None)
+        # Fast path while playing: the frame minus the turntable is reused until
+        # something in it changes, and only the spinning turntable is redrawn.
+        self._rest: tuple[tuple, Image.Image] | None = None
+        self._stacks: dict[tuple[int, int, int], Image.Image] = {}
         self.animating = False
 
     # -- entry -------------------------------------------------------------
@@ -71,9 +80,36 @@ class Renderer:
             self._pairing(c, s, wall, now)
         elif s.view == "ha":
             self._home_assistant(c, s, wall, now)
+        elif s.has_track:
+            return self._now_playing_frame(s, wall, now)
         else:
             self._now_playing(c, s, wall, now)
         return c.image
+
+    def _now_playing_frame(self, s: AppState, wall: time.struct_time, now: float) -> Image.Image:
+        """Now Playing with a track: reuse the static part, redraw only the turntable."""
+        playing = s.playback == "playing"
+        stack = self._turntable_stack(s, playing, now)
+        key = self._rest_key(s, wall, now)
+        if key is not None and self._rest is not None and self._rest[0] == key:
+            frame = self._rest[1].copy()
+            if playing:
+                self.animating = True
+        else:
+            c = Canvas()
+            self._now_playing(c, s, wall, now)
+            frame = c.image
+            self._rest = (key, frame.copy()) if key is not None else None
+        frame.paste(stack, (STACK_X, STACK_Y))
+        return frame
+
+    def _rest_key(self, s: AppState, wall: time.struct_time, now: float) -> tuple | None:
+        """What the non-turntable part depends on, or None while it animates by itself."""
+        if font("sans", 14).getlength(s.title or "") > TITLE_W:
+            return None  # marquee
+        if s.ma_status in ("offline", "waiting") or s.wifi is False:
+            return None  # RECONNECTING dots
+        return (s.version, s.position_ms(now) // 1000, wall.tm_hour, wall.tm_min, self.ha_enabled)
 
     def render_config_error(self, field_name: str, message: str, wall: time.struct_time | None = None) -> Image.Image:
         wall = time.localtime() if wall is None else wall
@@ -199,7 +235,7 @@ class Renderer:
             self._idle(c, s, wall)
             return
         playing = s.playback == "playing"
-        self._turntable(c, s, playing, now)
+        # The turntable layers at (10,25)-(108,121) are pasted on top by _now_playing_frame.
 
         # title (marquee) and artist + shuffle/repeat
         sans14 = font("sans", 14)
@@ -244,7 +280,7 @@ class Renderer:
             c.text(TITLE_X, 114, ellipsize(group, sans12, TITLE_W - dur_w - 8), sans12, DIM, line_height=15)
 
         if playing:
-            self.animating = True  # position counter ticks each second; cheap at idle fps
+            self.animating = True  # the turntable spins and the position ticks
         self._key_bar(
             c,
             [
@@ -257,19 +293,34 @@ class Renderer:
             self._tabs(),
         )
 
-    def _turntable(self, c: Canvas, s: AppState, playing: bool, now: float) -> None:
-        c.paste(r.asset("turntable.png"), 10, 25)
-        art = self._art(s)
-        if art is not None:
-            c.paste(art, 23, 44)
-        else:
-            c.ring(23, 44, 64, r.RING, width=1, fill=r.RING)
-        target = ARM_FRAMES - 1 if playing else 0
+    def _turntable_stack(self, s: AppState, playing: bool, now: float) -> Image.Image:
+        """Turntable, spinning marker, round art and tonearm as one opaque 98x96 tile."""
         a = self._anim
+        target = ARM_FRAMES - 1 if playing else 0
         if a.arm_frame != target:
             a.arm_frame += 1 if target > a.arm_frame else -1
             self.animating = True
-        c.paste(r.asset(f"arm_{a.arm_frame:02d}.png"), 10, 25)
+        if playing and a.spin_at is not None:
+            a.spin_deg = (a.spin_deg + (now - a.spin_at) * SPIN_RPM * 6) % 360
+        a.spin_at = now if playing else None
+        marker = int(a.spin_deg / 360 * MARKER_FRAMES) % MARKER_FRAMES
+
+        key = (s.artwork_version, a.arm_frame, marker)
+        tile = self._stacks.get(key)
+        if tile is None:
+            if len(self._stacks) > 2 * MARKER_FRAMES:
+                self._stacks.clear()
+            c = Canvas(STACK_W, STACK_H)
+            c.paste(r.asset("turntable.png"), 0, 0)
+            c.paste(r.asset(f"marker_{marker:02d}.png"), 0, 0)
+            art = self._art(s)
+            if art is not None:
+                c.paste(art, 23 - STACK_X, 44 - STACK_Y)
+            else:
+                c.ring(23 - STACK_X, 44 - STACK_Y, 64, r.RING, width=1, fill=r.RING)
+            c.paste(r.asset(f"arm_{a.arm_frame:02d}.png"), 0, 0)
+            tile = self._stacks[key] = c.image
+        return tile
 
     def _art(self, s: AppState) -> Image.Image | None:
         version, img = self._art_cache

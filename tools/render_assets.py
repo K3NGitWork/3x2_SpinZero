@@ -69,8 +69,13 @@ SIZES: list[tuple[str, int, float]] = [
 
 TURNTABLE = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
 <circle cx="45" cy="43" r="41" stroke="#EDEDED" stroke-width="2"/>
-<circle cx="45" cy="43" r="35.5" stroke="#2E2E2E" stroke-width="1"/>
-<path d="M45 2v6" stroke="#FF5A00" stroke-width="2"/></svg>"""
+<circle cx="45" cy="43" r="35.5" stroke="#2E2E2E" stroke-width="1"/></svg>"""
+
+# The orange 12 o'clock marker, drawn separately so it can spin around the
+# platter centre while the art and the arm stay still.
+MARKER = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
+<path d="M45 2v6" stroke="#FF5A00" stroke-width="2" transform="rotate({angle:.2f} 45 43)"/></svg>"""
+MARKER_FRAMES = 72  # 5 degree steps
 
 TURNTABLE_WAITING = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
 <circle cx="45" cy="43" r="41" stroke="#5A5A5A" stroke-width="2" stroke-dasharray="3 3"/>
@@ -139,6 +144,8 @@ def main() -> int:
     for name, px, stroke in SIZES:
         icon_mask(name, px, stroke).save(OUT / "icons" / f"{name}_{px}.png", optimize=True)
     render(TURNTABLE).save(OUT / "turntable.png", optimize=True)
+    for i in range(MARKER_FRAMES):
+        render(MARKER.format(angle=i * 360 / MARKER_FRAMES)).save(OUT / f"marker_{i:02d}.png", optimize=True)
     render(TURNTABLE_WAITING).save(OUT / "turntable_waiting.png", optimize=True)
     for i in range(ARM_FRAMES):
         t = i / (ARM_FRAMES - 1)
