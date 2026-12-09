@@ -29,11 +29,12 @@ Holding Esc goes back to the launcher, as in every CardputerZero app. Quitting s
 
 ## Install
 
-See [docs/DEPLOY.md](docs/DEPLOY.md). In short, on the device:
+See [docs/DEPLOY.md](docs/DEPLOY.md). In short, build on a computer and install on the device (building on the device runs out of memory):
 
 ```sh
-git clone https://github.com/K3NGitWork/3x2_SpinZero.git && cd 3x2_SpinZero
-./install.sh
+packaging/build_deb.sh
+scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:
+ssh pi@cardputerzero.local './install.sh spinzero_0.1.0_arm64.deb'
 ```
 
 Then set your Home Assistant URL and token in `~/.config/SpinZero/config.yaml` (see [config.example.yaml](config.example.yaml)).

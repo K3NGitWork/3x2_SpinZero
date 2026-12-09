@@ -15,6 +15,15 @@ fi
 
 DEB="${1:-}"
 if [ -z "$DEB" ]; then
+    # Fetching ~200 MB of wheels needs more RAM than the CardputerZero has
+    # (it runs out and reboots). Build on a computer instead (docs/DEPLOY.md).
+    MEM_MB="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+    if [ "$MEM_MB" -lt 1500 ] && [ "${SPINZERO_BUILD_HERE:-}" != "1" ]; then
+        echo "Only ${MEM_MB} MB RAM: building here would run out of memory." >&2
+        echo "Build the .deb on a computer (packaging/build_deb.sh), copy it over, then run: ./install.sh spinzero_<version>_arm64.deb" >&2
+        echo "(Set SPINZERO_BUILD_HERE=1 to try anyway.)" >&2
+        exit 1
+    fi
     packaging/build_deb.sh
     DEB="$(ls -t dist/spinzero_*_arm64.deb | head -n1)"
 fi

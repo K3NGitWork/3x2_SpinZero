@@ -10,21 +10,9 @@ SpinZero ships as a Debian package that puts it in the CardputerZero launcher. I
 
 ## 1. Install
 
-### On the device (simplest)
-
-```sh
-ssh pi@cardputerzero.local
-sudo apt-get update && sudo apt-get install -y git python3-pip
-git clone https://github.com/K3NGitWork/3x2_SpinZero.git
-cd 3x2_SpinZero
-./install.sh
-```
-
-`install.sh` builds the `.deb`, installs it with apt (which pulls `python3-evdev`, `python3-yaml`, `libportaudio2` and the fonts), adds you to the `input`, `video` and `audio` groups, and creates your config. If it added you to a group, log out and back in (or reboot) once.
-
 ### Build on a computer, copy to the device
 
-`packaging/build_deb.sh` downloads prebuilt aarch64 wheels, so it runs on any Linux or macOS machine with Python 3 and `dpkg-deb`:
+Build the package on a computer, not on the device: fetching the dependencies needs more memory than the CardputerZero has free, and it runs out and reboots. `packaging/build_deb.sh` downloads prebuilt aarch64 wheels, so it runs on any Linux machine with Python 3 and `dpkg-deb` (on macOS: `brew install dpkg`, or use a Debian container):
 
 ```sh
 packaging/build_deb.sh                       # -> dist/spinzero_0.1.0_arm64.deb
@@ -32,7 +20,9 @@ scp dist/spinzero_0.1.0_arm64.deb install.sh pi@cardputerzero.local:
 ssh pi@cardputerzero.local './install.sh spinzero_0.1.0_arm64.deb'
 ```
 
-The package is about 50 MB (about 210 MB installed), mostly the audio decoder (PyAV) and numpy.
+`install.sh` installs the `.deb` with apt (which pulls `python3-evdev`, `python3-yaml`, `libportaudio2` and the fonts), adds you to the `input`, `video` and `audio` groups, and creates your config. If it added you to a group, log out and back in (or reboot) once. Use your own username and host in place of `pi@cardputerzero.local`.
+
+The package is about 50 to 70 MB (about 210 MB installed), mostly the audio decoder (PyAV) and numpy.
 
 ## 2. Configure
 
