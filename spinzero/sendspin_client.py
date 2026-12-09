@@ -191,7 +191,7 @@ class SendspinService:
         if self._client is not None:
             with contextlib.suppress(Exception):
                 await self._client.cancel_pairing()
-        self._state.update(pairing_code=None, ma_status="waiting")
+        self._state.update(pairing_code=None, ma_status=self._status_after_pairing())
 
     async def shutdown(self) -> None:
         """Say goodbye to the server and release the audio device."""
@@ -378,11 +378,16 @@ class SendspinService:
         else:
             self._state.update(pairing_code=None)
             if self._state.ma_status == "pairing":
-                self._state.update(ma_status="waiting")
+                self._state.update(ma_status=self._status_after_pairing())
 
     def _on_pairing_abort(self, reason: PairAbortReason) -> None:
         logger.warning("Pairing aborted: %s", reason.value)
-        self._state.update(pairing_code=None, ma_status="waiting")
+        self._state.update(pairing_code=None, ma_status=self._status_after_pairing())
+
+    def _status_after_pairing(self) -> str:
+        """Pairing runs on a live connection: when it ends we are still connected."""
+        client = self._client
+        return "connected" if client is not None and client.connected else "waiting"
 
     # -- commands (from the keyboard) -----------------------------------
 

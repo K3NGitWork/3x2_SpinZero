@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import splash
 from .render import HEIGHT, WIDTH
 
 logger = logging.getLogger(__name__)
@@ -92,9 +93,13 @@ class FramebufferDisplay(Display):
             raise RuntimeError(f"{device} is {self._width}x{self._height}; need {WIDTH}x{HEIGHT}")
         self._fd = os.open(device, os.O_RDWR)
         self._backlight = Backlight(dim_level=dim_level)
+        self._splash_stopped = False
         logger.info("Framebuffer %s: %dx%d, stride %d", device, self._width, self._height, self._stride)
 
     def show(self, frame: Image.Image) -> None:
+        if not self._splash_stopped:
+            splash.stop()  # the first real frame replaces the boot splash
+            self._splash_stopped = True
         data = to_rgb565(frame)
         row = WIDTH * 2
         if self._stride == row:

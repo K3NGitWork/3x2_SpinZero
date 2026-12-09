@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import importlib
 import logging
 import logging.handlers
 import signal
@@ -15,7 +16,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, splash
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .display import Display, FramebufferDisplay, ImageDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
@@ -95,6 +96,18 @@ class App:
 
     # -- lifecycle -------------------------------------------------------
 
+    def _import_services(self) -> None:
+        """Import the network stack (aiosendspin, numpy, PyAV, aiohttp...).
+
+        This takes many seconds on the CardputerZero, so it runs in a worker
+        thread while the boot splash keeps animating.
+        """
+        if self.mock:
+            importlib.import_module("spinzero.mock")
+        else:
+            importlib.import_module("spinzero.ha_client")
+            importlib.import_module("spinzero.sendspin_client")
+
     def _make_services(self) -> None:
         if self.mock:
             from .mock import MockHA, MockSendspin
@@ -113,6 +126,9 @@ class App:
 
     async def run(self, extra: list[tuple[str, TaskFactory]] | None = None) -> None:
         self.state.bind_loop()
+        started = time.monotonic()
+        await asyncio.to_thread(self._import_services)
+        logger.info("Loaded the audio and network stack in %.1f s", time.monotonic() - started)
         self._make_services()
         # (group, name, factory). Groups are torn down in this order on exit.
         specs: list[tuple[str, str, TaskFactory]] = [("input", "dimmer", self._dimmer)]
@@ -461,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger("spinzero").critical("Cannot start: %s", exc)
         print(f"spinzero: {exc}", file=sys.stderr)
         return 1
+    finally:
+        splash.stop()
 
 
 if __name__ == "__main__":
