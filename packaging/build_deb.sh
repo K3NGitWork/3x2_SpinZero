@@ -15,7 +15,7 @@ STAGE="build/deb/spinzero_${VERSION}_${ARCH}"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/lib/spinzero/site" "$STAGE/usr/bin" \
-         "$STAGE/usr/share/APPLaunch/applications" "$STAGE/usr/share/APPLaunch/icons" \
+         "$STAGE/usr/share/APPLaunch/applications" "$STAGE/usr/share/APPLaunch/share/images" \
          "$STAGE/usr/share/doc/spinzero"
 
 # A few pure-Python dependencies ship only as source; build them into
@@ -38,7 +38,8 @@ cp -r spinzero "$STAGE/usr/lib/spinzero/"
 find "$STAGE/usr/lib/spinzero" -name '__pycache__' -prune -exec rm -rf {} +
 install -m 0755 packaging/spinzero.sh "$STAGE/usr/bin/spinzero"
 install -m 0644 packaging/spinzero.desktop "$STAGE/usr/share/APPLaunch/applications/spinzero.desktop"
-install -m 0644 spinzero/assets/icon_256.png "$STAGE/usr/share/APPLaunch/icons/spinzero.png"
+# APPLaunch resolves Icon= relative to /usr/share/APPLaunch; stock apps use 100x100 RGBA PNGs there.
+install -m 0644 spinzero/assets/launcher_icon.png "$STAGE/usr/share/APPLaunch/share/images/spinzero.png"
 install -m 0644 spinzero/config.example.yaml "$STAGE/usr/share/doc/spinzero/config.example.yaml"
 
 SIZE_KB="$(du -sk "$STAGE/usr" | cut -f1)"
@@ -48,7 +49,7 @@ Version: ${VERSION}
 Architecture: ${ARCH}
 Maintainer: K3NGitWork <noreply@github.com>
 Installed-Size: ${SIZE_KB}
-Depends: python3 (>= 3.12), python3-evdev, python3-yaml, libportaudio2, fonts-jetbrains-mono, fonts-dejavu-core
+Depends: python3 (>= 3.12), python3-evdev, python3-yaml, libportaudio2, pipewire-alsa | libasound2-plugins, fonts-jetbrains-mono, fonts-dejavu-core
 Recommends: pipewire-pulse | pulseaudio
 Section: sound
 Priority: optional

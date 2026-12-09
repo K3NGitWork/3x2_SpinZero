@@ -62,7 +62,7 @@ If mDNS does not work on your network, set `sendspin.mode: connect` and `sendspi
 | Keys do nothing | You are not in the `input` group yet: log out and back in. |
 | `Cannot start: /dev/fb0` | Not in the `video` group, or not running on the device. |
 | Waiting screen stays, MA icon red | Music Assistant cannot reach port 8928. Check the network, or use `mode: connect`. |
-| "Audio device not found" | Check `aplay -l`; set `sendspin.audio_device` (for example `plughw:CARD=ES8389Audio`). |
+| "Audio device not found" | Install `pipewire-alsa` (the .deb depends on it) so the `default` output exists. Otherwise check `aplay -l` and set `sendspin.audio_device`. |
 | HA screen says TOKEN REJECTED | Create a new long-lived token, put it in the config, press Ctrl+R. |
 | Out of sync with other speakers | Adjust `sendspin.output_delay_ms` (or the delay in Music Assistant). |
 

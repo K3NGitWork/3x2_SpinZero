@@ -150,6 +150,9 @@ def main() -> int:
     render(ERROR_CONFIG).save(OUT / "error_config.png", optimize=True)
     render(ERROR_TOKEN).save(OUT / "error_token.png", optimize=True)
     render(APP_ICON.format(size=256)).convert("RGB").save(OUT / "icon_256.png", optimize=True)
+    # APPLaunch icon: 100x100 RGBA with a transparent background, like the stock apps
+    launcher = APP_ICON.replace('<rect width="256" height="256" fill="#0E0E0E"/>', "")
+    render(launcher.format(size=100)).save(OUT / "launcher_icon.png", optimize=True)
     print(f"wrote assets to {OUT}")
     return 0
 
