@@ -1,0 +1,70 @@
+"""End to end: the app in mock mode, driven by simulated key presses."""
+
+import asyncio
+from pathlib import Path
+
+from spinzero.config import parse_config
+from spinzero.display import ImageDisplay
+from spinzero.input import KeyEvent
+from spinzero.main import App, render_screenshots
+
+
+def _press(app: App, *keys: str) -> None:
+    for key in keys:
+        app.on_key(KeyEvent(key))
+
+
+async def _run(script):
+    cfg = parse_config({"ui": {"dim_after_s": 0}, "logging": {"file": None}})
+    display = ImageDisplay()
+    app = App(cfg, display, mock=True)
+    runner = asyncio.create_task(app.run())
+    await asyncio.sleep(0.05)
+    app.ma._delay = 0  # noqa: SLF001
+    await script(app)
+    app.stop()
+    await asyncio.wait_for(runner, 5)
+    return app, display
+
+
+def test_mock_session():
+    async def script(app: App):
+        await asyncio.sleep(1.7)  # mock connects after 1.5 s
+        s = app.state
+        assert s.ma_status == "connected" and s.playback == "playing"
+        _press(app, "KEY_5")
+        await asyncio.sleep(0.05)
+        assert s.playback == "paused"
+        _press(app, "KEY_8", "KEY_8")
+        await asyncio.sleep(0.05)
+        assert s.volume == 70
+        _press(app, "KEY_6")
+        await asyncio.sleep(0.05)
+        assert s.title == "Slow Motion"
+        _press(app, "KEY_9")
+        await asyncio.sleep(0.05)
+        assert s.view == "ha"
+        _press(app, "KEY_6", "KEY_X", "KEY_C")
+        await asyncio.sleep(0.05)
+        assert s.ha_selected == 9 + 1  # next, down a row (4), next page keeps column -> clamps to last
+        _press(app, "KEY_ESC")
+        await asyncio.sleep(0.05)
+        assert s.view == "now"
+
+    app, display = asyncio.run(_run(script))
+    assert display.frame is not None and display.frame.size == (320, 170)
+    assert app.ui.frames_pushed > 3
+
+
+def test_esc_on_now_playing_quits():
+    async def script(app: App):
+        _press(app, "KEY_ESC")
+        await asyncio.wait_for(app._stop.wait(), 1)  # noqa: SLF001
+
+    asyncio.run(_run(script))
+
+
+def test_screenshots(tmp_path: Path):
+    paths = asyncio.run(render_screenshots(tmp_path))
+    assert len(paths) == 12
+    assert all(p.stat().st_size > 1000 for p in paths)
