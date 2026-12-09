@@ -12,7 +12,7 @@ import time
 
 from PIL import Image, ImageDraw
 
-from .state import AppState, HAEntity
+from .state import MOMENTARY_DOMAINS, AppState, HAEntity
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,9 @@ class MockSendspin:
     async def shutdown(self) -> None:
         pass
 
+    async def cancel_pairing(self) -> None:
+        self._state.update(pairing_code=None, ma_status="waiting")
+
     def reconnect_now(self) -> None:
         logger.info("mock: reconnect")
 
@@ -169,7 +172,7 @@ class MockHA:
         elif entity.domain == "script":
             entity.state = "on"
             asyncio.get_running_loop().call_later(2, self._script_done, entity)
-        if entity.domain in ("scene", "button", "script"):
+        if entity.domain in MOMENTARY_DOMAINS:
             await asyncio.sleep(2.7)
         s.ha_pending.pop(entity.entity_id, None)
         s.touch()

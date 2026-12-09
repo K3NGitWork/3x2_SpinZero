@@ -17,7 +17,7 @@ from typing import Any
 import aiohttp
 
 from .config import HAEntityConfig, HomeAssistantConfig
-from .state import AppState, HAEntity
+from .state import AppState, HAEntity, entity_slug
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ def build_entities(configs: tuple[HAEntityConfig, ...]) -> list[HAEntity]:
     return [
         HAEntity(
             entity_id=c.entity_id,
-            name=(c.name or c.entity_id.split(".", 1)[1].replace("_", " ")),
+            name=(c.name or entity_slug(c.entity_id)),
             icon=c.icon or DEFAULT_ICON.get(c.domain, "power"),
             action=resolve_action(c),
         )
@@ -189,7 +189,7 @@ class HAClient:
                     logger.error("Home Assistant rejected the access token")
                     self._state.update(ha_status="auth_failed")
                     self._reconnect.clear()
-                    await self._reconnect.wait()  # only an explicit retry (Fn+R) helps
+                    await self._reconnect.wait()  # only an explicit retry (Ctrl+R) helps
                     attempt = 0
                     continue
                 except (aiohttp.ClientError, OSError, TimeoutError, ValueError) as exc:

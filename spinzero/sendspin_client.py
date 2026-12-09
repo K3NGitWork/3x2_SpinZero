@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 
 ARTWORK_PX = 128  # the design shows 64 px; 2x gives a clean downscale and crop
 PLAYER_STATE_FILE = STATE_DIR / "player.json"
+AUDIO_RETRY_S = (2, 5, 10, 30)
+DISCONNECT_TIMEOUT_S = 1.0  # part of the 2 s shutdown budget
 
 
 class PlayerStore:
@@ -103,14 +105,7 @@ class SendspinService:
         identity = await get_client_identity("daemon", settings_dir)
         pairing_store = await get_client_pairing_store("daemon", settings_dir)
 
-        device_arg = None if self._config.audio_device in ("", "default") else self._config.audio_device
-        try:
-            audio_device = await asyncio.to_thread(resolve_audio_device, device_arg)
-        except ValueError as exc:
-            logger.error("Audio device problem: %s", exc)
-            self._state.update(ma_status="error", ma_error="AUDIO DEVICE NOT FOUND")
-            await asyncio.Event().wait()  # stay up so HA control still works
-            return
+        audio_device = await self._wait_for_audio_device()
 
         self._audio = AudioStreamHandler(
             audio_device=audio_device,
@@ -164,6 +159,40 @@ class SendspinService:
         finally:
             await self.shutdown()
 
+    async def _wait_for_audio_device(self) -> Any:
+        """Resolve the configured output, retrying until it exists.
+
+        A missing or busy device (USB DAC unplugged, PipeWire not up yet) shows
+        an error on screen and is retried every few seconds, or at once on
+        Ctrl+R. Home Assistant control keeps working meanwhile.
+        """
+        device_arg = None if self._config.audio_device in ("", "default") else self._config.audio_device
+        attempt = 0
+        while True:
+            try:
+                device = await asyncio.to_thread(resolve_audio_device, device_arg)
+            except ValueError as exc:
+                if attempt == 0:
+                    logger.error("Audio device problem: %s (retrying)", exc)
+                self._state.update(ma_status="error", ma_error="AUDIO DEVICE NOT FOUND")
+            else:
+                if attempt:
+                    logger.info("Audio device is back: %s", device.name)
+                    self._state.update(ma_status="starting", ma_error=None)
+                return device
+            delay = AUDIO_RETRY_S[min(attempt, len(AUDIO_RETRY_S) - 1)]
+            attempt += 1
+            self._reconnect.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._reconnect.wait(), delay)
+
+    async def cancel_pairing(self) -> None:
+        """Esc on the pairing screen: abort the attempt, keep the connection."""
+        if self._client is not None:
+            with contextlib.suppress(Exception):
+                await self._client.cancel_pairing()
+        self._state.update(pairing_code=None, ma_status="waiting")
+
     async def shutdown(self) -> None:
         """Say goodbye to the server and release the audio device."""
         if self._audio is not None:
@@ -172,7 +201,7 @@ class SendspinService:
             self._audio = None
         if self._client is not None:
             with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._client.disconnect(), 2)
+                await asyncio.wait_for(self._client.disconnect(), DISCONNECT_TIMEOUT_S)
             self._client = None
         if self._listener is not None:
             with contextlib.suppress(Exception):
@@ -332,8 +361,10 @@ class SendspinService:
     def _on_disconnect(self) -> None:
         logger.info("Music Assistant disconnected")
         self._supported = set()
+        # A dropped session (Wi-Fi, server restart) is OFFLINE until the server
+        # comes back; in listen mode Music Assistant redials us when it sees us again.
         self._state.update(
-            ma_status="waiting" if self._config.mode == "listen" else "offline",
+            ma_status="offline",
             playback="stopped",
             pairing_code=None,
         )

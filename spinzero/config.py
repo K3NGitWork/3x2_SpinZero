@@ -18,6 +18,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from .state import entity_domain
+
 logger = logging.getLogger(__name__)
 
 APP_DIR_NAME = "SpinZero"
@@ -59,7 +61,7 @@ class HAEntityConfig:
 
     @property
     def domain(self) -> str:
-        return self.entity_id.split(".", 1)[0]
+        return entity_domain(self.entity_id)
 
 
 @dataclass(frozen=True)

@@ -23,7 +23,21 @@ Playback = Literal["playing", "paused", "stopped"]
 Repeat = Literal["off", "one", "all"]
 
 VIEWS: tuple[View, ...] = ("now", "ha")
-HA_PAGE_SIZE = 9
+HA_COLUMNS = 3
+HA_PAGE_SIZE = HA_COLUMNS * 3
+
+# Domains whose entities have no on/off state: running them is a one-shot action.
+MOMENTARY_DOMAINS = frozenset({"scene", "script", "button", "input_button"})
+
+
+def entity_domain(entity_id: str) -> str:
+    """``light.kitchen`` -> ``light``."""
+    return entity_id.split(".", 1)[0]
+
+
+def entity_slug(entity_id: str) -> str:
+    """``light.kitchen_main`` -> ``kitchen main`` (fallback display name)."""
+    return entity_id.split(".", 1)[-1].replace("_", " ")
 
 
 @dataclass
@@ -39,7 +53,7 @@ class HAEntity:
 
     @property
     def domain(self) -> str:
-        return self.entity_id.split(".", 1)[0]
+        return entity_domain(self.entity_id)
 
     @property
     def available(self) -> bool:
@@ -76,7 +90,7 @@ class HAEntity:
         """Whether the cell draws bright (active) or dim."""
         if not self.available:
             return False
-        if self.domain in ("scene", "script", "button", "input_button"):
+        if self.domain in MOMENTARY_DOMAINS:
             return True
         return self.is_on
 

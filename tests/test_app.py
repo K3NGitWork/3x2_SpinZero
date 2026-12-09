@@ -66,5 +66,49 @@ def test_esc_on_now_playing_quits():
 
 def test_screenshots(tmp_path: Path):
     paths = asyncio.run(render_screenshots(tmp_path))
-    assert len(paths) == 12
+    assert len(paths) == 13
     assert all(p.stat().st_size > 1000 for p in paths)
+
+
+def test_esc_on_pairing_cancels_instead_of_quitting():
+    async def script(app: App):
+        app.state.update(ma_status="pairing", pairing_code="4821")
+        _press(app, "KEY_ESC")
+        await asyncio.sleep(0.05)
+        assert not app._stop.is_set()  # noqa: SLF001
+        assert app.state.pairing_code is None and app.state.ma_status == "waiting"
+
+    asyncio.run(_run(script))
+
+
+def test_crashed_task_restarts_then_app_stops_after_three(monkeypatch):
+    import spinzero.main as main_mod
+
+    monkeypatch.setattr(main_mod, "RESTART_DELAY_S", 0.01)
+    runs = 0
+
+    async def flaky():
+        nonlocal runs
+        runs += 1
+        raise RuntimeError("boom")
+
+    async def go():
+        cfg = parse_config({"ui": {"dim_after_s": 0}, "logging": {"file": None}})
+        app = App(cfg, ImageDisplay(), mock=True)
+        await asyncio.wait_for(app.run([("flaky", flaky)]), 5)
+        return app
+
+    app = asyncio.run(go())
+    assert runs == 3
+    assert app._stop.is_set()  # noqa: SLF001
+
+
+def test_shutdown_fits_the_budget():
+    import time
+
+    async def script(app: App):
+        await asyncio.sleep(0.1)
+
+    start = time.monotonic()
+    asyncio.run(_run(script))
+    assert time.monotonic() - start < 0.1 + 2.0 + 0.5

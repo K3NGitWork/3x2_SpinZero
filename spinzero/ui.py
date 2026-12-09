@@ -17,7 +17,7 @@ from PIL import Image
 
 from . import render as r
 from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, Canvas, ellipsize, font
-from .state import HA_PAGE_SIZE, AppState, HAEntity, format_time
+from .state import HA_COLUMNS, HA_PAGE_SIZE, MOMENTARY_DOMAINS, AppState, HAEntity, format_time
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +51,10 @@ class _Anim:
 class Renderer:
     """Draws frames. Keeps small animation state (tonearm, marquee)."""
 
-    def __init__(self, ha_enabled: bool = True) -> None:
+    def __init__(self, ha_enabled: bool = True, seek_step_s: int = 10) -> None:
         self._anim = _Anim()
-        self._ha_enabled = ha_enabled
+        self.ha_enabled = ha_enabled
+        self._seek_step_s = seek_step_s
         self._art_cache: tuple[int, Image.Image | None] = (-1, None)
         self.animating = False
 
@@ -185,13 +186,13 @@ class Renderer:
             x = c.text(x, KEY_BAR_TOP + 10, d, mono, DIM, line_height=15, spacing=1) + 20
 
     def _tabs(self) -> tuple[str, str]:
-        return ("HA", "HA") if self._ha_enabled else ("NOW", "NOW")
+        return ("HA", "HA") if self.ha_enabled else ("NOW", "NOW")
 
     # -- Now Playing --------------------------------------------------------
 
     def _now_playing(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
         self._status_bar(c, s, "NOW PLAYING", 0, wall)
-        if s.ma_status in ("waiting", "starting", "error") and not s.has_track:
+        if s.ma_status in ("waiting", "starting", "error", "offline") and not s.has_track:
             self._waiting(c, s, now)
             return
         if not s.has_track:
@@ -303,6 +304,11 @@ class Renderer:
             c.text(x, 56, "AUDIO PROBLEM", mono, RED, line_height=15, spacing=0.5)
             c.text(x, 71, ellipsize(s.ma_error or "", mono, TITLE_W), mono, DIM, line_height=15, spacing=0.5)
             c.text(x, 102, "SEE THE LOG FILE", mono, DIM, line_height=15, spacing=1)
+        elif s.ma_status == "offline":
+            c.text(x, 56, "LOST MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
+            c.text(x, 71, "CHECK WI-FI", mono, DIM, line_height=15, spacing=0.5)
+            right = c.text(x, 102, "OFFLINE", mono, RED, line_height=15, spacing=1)
+            c.dots(right + 6, 109, RED, self._phase(now))
         else:
             c.text(x, 56, "ADD THIS SPEAKER IN", mono, DIM, line_height=15, spacing=0.5)
             c.text(x, 71, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
@@ -372,7 +378,7 @@ class Renderer:
         entities = s.ha_entities[start : start + HA_PAGE_SIZE]
         cell_w, cell_h, gap = 100, 36, 2
         for i, entity in enumerate(entities):
-            col, row = i % 3, i // 3
+            col, row = i % HA_COLUMNS, i // HA_COLUMNS
             x, y = 8 + col * (cell_w + gap), 22 + row * (cell_h + gap)
             self._ha_cell(c, entity, x, y, cell_w, cell_h, selected=(start + i == s.ha_selected), s=s, now=now, mono=mono)
         offline = s.ha_status != "connected"
@@ -402,7 +408,7 @@ class Renderer:
             name_col, state_col, icon_col = FG, FG, FG
         else:
             name_col, state_col, icon_col = DIM, DIM, r.OFF_ICON
-        if e.lit and e.domain in ("scene", "script", "button", "input_button") and not pending:
+        if e.lit and e.domain in MOMENTARY_DOMAINS and not pending:
             state_col = DIM
         top = y + (h - 30) // 2
         c.icon(e.icon, 14, icon_col, x + 6 + 7, top + 7.5)
@@ -455,7 +461,7 @@ class Renderer:
             left = [
                 ("3 / 9", DIM, "SCREENS"), ("TAB", FG, "NEXT SCREEN"), ("4 / 6", BLUE, "PREV/NEXT"),
                 ("5", ORANGE, "PLAY/PAUSE"), ("7 / 8", GREEN, "VOLUME"), ("M", FG, "MUTE"),
-                ("Z / C", FG, "SEEK ±10 S"), ("S", FG, "SHUFFLE"),
+                ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"), ("S", FG, "SHUFFLE"),
             ]
             right = [
                 ("R", FG, "REPEAT"), ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"),

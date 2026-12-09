@@ -10,6 +10,8 @@ import logging.handlers
 import signal
 import sys
 import time
+from collections import deque
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +20,16 @@ from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .display import Display, FramebufferDisplay, ImageDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import REPEATABLE, Action, lookup
-from .state import HA_PAGE_SIZE, VIEWS, AppState
+from .state import HA_COLUMNS, HA_PAGE_SIZE, VIEWS, AppState
 from .ui import UI, Renderer
 
 logger = logging.getLogger("spinzero")
+
+TaskFactory = Callable[[], Awaitable[Any]]
+MAX_CRASHES = 3  # crashes within CRASH_WINDOW_S that end the app
+CRASH_WINDOW_S = 60
+RESTART_DELAY_S = 1.0
+SHUTDOWN_BUDGET_S = 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -52,7 +60,7 @@ def setup_logging(level: str, file: str | None) -> None:
         path = Path(file).expanduser()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            handler = logging.handlers.RotatingFileHandler(path, maxBytes=512_000, backupCount=2)
+            handler = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3)
         except OSError as exc:
             logger.warning("Cannot write log file %s: %s", path, exc)
         else:
@@ -75,12 +83,14 @@ class App:
         self.display = display
         self.state = AppState()
         self.mock = mock
-        self.renderer = Renderer(ha_enabled=mock or config.home_assistant.enabled)
+        self.renderer = Renderer(ha_enabled=mock or config.home_assistant.enabled, seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
         self.ma: Any = None
         self.ha: Any = None
         self._stop = asyncio.Event()
-        self._tasks: list[asyncio.Task[Any]] = []
+        self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
+        self._crashes: deque[float] = deque()
+        self.ha_enabled = mock or config.home_assistant.enabled
         self._last_input = time.monotonic()
 
     # -- lifecycle -------------------------------------------------------
@@ -101,46 +111,69 @@ class App:
     def stop(self) -> None:
         self._stop.set()
 
-    async def run(self, extra: list[Any] | None = None) -> None:
+    async def run(self, extra: list[tuple[str, TaskFactory]] | None = None) -> None:
         self.state.bind_loop()
         self._make_services()
-        coros: list[tuple[str, Any]] = [
-            ("ui", self.ui.run()),
-            ("music", self.ma.run()),
-            ("home-assistant", self.ha.run()),
-            ("dimmer", self._dimmer()),
-        ]
+        # (group, name, factory). Groups are torn down in this order on exit.
+        specs: list[tuple[str, str, TaskFactory]] = [("input", "dimmer", self._dimmer)]
         if not isinstance(self.display, PygameDisplay):
-            coros += [
-                ("keyboard", EvdevKeyboard(self.on_key).run()),
-                ("headphones", HeadphoneWatcher(self.state).run()),
-                ("device-status", poll_device_status(self.state)),
+            specs += [
+                ("input", "keyboard", EvdevKeyboard(self.on_key).run),
+                ("input", "headphones", HeadphoneWatcher(self.state).run),
+                ("input", "device-status", lambda: poll_device_status(self.state)),
             ]
-        coros += extra or []
-        for name, coro in coros:
-            task = asyncio.create_task(coro, name=name)
-            task.add_done_callback(self._task_done)
-            self._tasks.append(task)
+        specs += [("input", name, factory) for name, factory in extra or []]
+        specs += [
+            ("ui", "ui", self.ui.run),
+            ("ha", "home-assistant", self.ha.run),
+            ("music", "music", self.ma.run),
+        ]
+        for group, name, factory in specs:
+            task = asyncio.create_task(self._supervise(name, factory), name=name)
+            self._tasks.setdefault(group, []).append(task)
         await self._stop.wait()
         await self.shutdown()
 
-    def _task_done(self, task: asyncio.Task[Any]) -> None:
-        if task.cancelled():
-            return
-        exc = task.exception()
-        if exc is not None:
-            logger.error("Task %s crashed", task.get_name(), exc_info=exc)
-        else:
-            logger.debug("Task %s finished", task.get_name())
+    async def _supervise(self, name: str, factory: TaskFactory) -> None:
+        """Run a task; restart it after a crash. Too many crashes end the app cleanly."""
+        while True:
+            try:
+                await factory()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - logged, then restarted or the app stops
+                logger.exception("Task %s crashed", name)
+            else:
+                logger.debug("Task %s finished", name)
+                return
+            now = time.monotonic()
+            self._crashes.append(now)
+            while self._crashes and now - self._crashes[0] > CRASH_WINDOW_S:
+                self._crashes.popleft()
+            if len(self._crashes) >= MAX_CRASHES:
+                logger.critical("%d crashes in %d s, quitting", len(self._crashes), CRASH_WINDOW_S)
+                self.stop()
+                return
+            await asyncio.sleep(RESTART_DELAY_S)
+            logger.info("Restarting task %s", name)
 
     async def shutdown(self) -> None:
-        """Ordered teardown: stop audio and say goodbye, then input, then the screen."""
+        """Teardown in order, within SHUTDOWN_BUDGET_S: input, UI, Home Assistant, Sendspin, screen.
+
+        Sendspin says goodbye and closes the audio stream before its task is
+        cancelled, then the panel is blanked and the backlight restored.
+        """
         logger.info("Shutting down")
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(self.ma.shutdown(), 3)
-        for task in self._tasks:
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        deadline = time.monotonic() + SHUTDOWN_BUDGET_S
+        for group in ("input", "ui", "ha", "music"):
+            if group == "music":
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self.ma.shutdown(), max(0.1, deadline - time.monotonic() - 0.2))
+            tasks = self._tasks.get(group, [])
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.wait(tasks, timeout=max(0.05, deadline - time.monotonic()))
         self.display.close()
         logger.info("Bye")
 
@@ -187,12 +220,14 @@ class App:
                 case Action.BACK:
                     if s.help_open:
                         s.update(help_open=False)
+                    elif s.ma_status == "pairing" and s.pairing_code:
+                        await ma.cancel_pairing()
                     elif s.view != "now":
                         s.update(view="now")
                     else:
                         self.stop()
                 case Action.PREV_SCREEN | Action.NEXT_SCREEN:
-                    if self.renderer._ha_enabled:  # noqa: SLF001
+                    if self.ha_enabled:
                         step = 1 if action is Action.NEXT_SCREEN else -1
                         s.update(view=VIEWS[(VIEWS.index(s.view) + step) % len(VIEWS)])
                 case Action.PLAY_PAUSE:
@@ -244,7 +279,7 @@ class App:
             page_start = s.ha_page * HA_PAGE_SIZE
             page_len = min(HA_PAGE_SIZE, n - page_start)
             local = i - page_start
-            local = local + 3 if action is Action.ENTITY_DOWN else local - 3
+            local = local + HA_COLUMNS if action is Action.ENTITY_DOWN else local - HA_COLUMNS
             if not 0 <= local < page_len:
                 return
             i = page_start + local
@@ -364,6 +399,10 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.update(help_open=True, view="ha")
     shot("11_help_ha", s)
 
+    s = base()
+    s.update(ma_status="offline")
+    shot("13_offline", s)
+
     img = renderer.render_config_error("home_assistant.entities[2].icon", "UNKNOWN ICON", wall=wall)
     path = out_dir / "12_config_error.png"
     img.save(path)
@@ -407,7 +446,7 @@ async def _amain(args: argparse.Namespace) -> int:
 
     extra = []
     if isinstance(display, PygameDisplay):
-        extra.append(("window", display.run_events(app.on_window_key, app.stop)))
+        extra.append(("window", lambda: display.run_events(app.on_window_key, app.stop)))
     await app.run(extra)
     return 0
 
