@@ -383,7 +383,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     shot("04_paused_muted", s)
 
     s = base()
-    s.update(ma_status="connected", last_track="Velvet · Bonobo")
+    s.update(ma_status="connected", last_track="Velvet · Tessa Marlow")
     shot("05_idle", s)
 
     s = base()
