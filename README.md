@@ -34,7 +34,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md). In short, build on a computer and install 
 ```sh
 packaging/build_deb.sh
 scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:
-ssh pi@cardputerzero.local './install.sh spinzero_0.1.0_arm64.deb'
+ssh pi@cardputerzero.local './install.sh spinzero_1.0.0_arm64.deb'
 ```
 
 Then set your Home Assistant URL and token in `~/.config/SpinZero/config.yaml` (see [config.example.yaml](config.example.yaml)).

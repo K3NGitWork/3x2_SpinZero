@@ -61,13 +61,7 @@ Description: Music Assistant speaker and Home Assistant remote for the Cardputer
  small Home Assistant remote.
 CONTROL
 
-cat > "$STAGE/DEBIAN/postinst" <<'POSTINST'
-#!/bin/sh
-set -e
-# Byte-compile once so the first launch is fast.
-python3 -m compileall -q /usr/lib/spinzero >/dev/null 2>&1 || true
-exit 0
-POSTINST
+install -m 0755 packaging/postinst "$STAGE/DEBIAN/postinst"
 cat > "$STAGE/DEBIAN/prerm" <<'PRERM'
 #!/bin/sh
 set -e
