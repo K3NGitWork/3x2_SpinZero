@@ -17,9 +17,9 @@ from .state import MOMENTARY_DOMAINS, AppState, HAEntity
 logger = logging.getLogger(__name__)
 
 TRACKS = (
-    ("Midnight City Lights", "The Paper Kites", "Roses", 214_000, ((255, 90, 0), (40, 20, 80))),
-    ("Slow Motion", "Nils Frahm", "All Melody", 362_000, ((91, 127, 255), (10, 30, 40))),
-    ("Velvet", "Bonobo", "Fragments", 251_000, ((47, 212, 127), (20, 40, 30))),
+    ("Harbour Lights", "Aino Vesala", "Low Tide", 214_000, ((255, 90, 0), (40, 20, 80))),
+    ("Slow Motion", "Hollow Pines", "Paper Rooms", 362_000, ((91, 127, 255), (10, 30, 40))),
+    ("Velvet", "Tessa Marlow", "Afterglow", 251_000, ((47, 212, 127), (20, 40, 30))),
 )
 
 ENTITIES = (
