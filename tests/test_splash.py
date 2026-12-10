@@ -18,3 +18,11 @@ def test_splash_plays_into_a_framebuffer_file(tmp_path, monkeypatch):
 def test_splash_without_a_framebuffer_does_nothing(monkeypatch):
     monkeypatch.setattr(splash, "_thread", None)
     assert not splash.start("/nonexistent/fb9")
+
+
+def test_splash_shows_the_current_version():
+    # The version is baked into splash.bin; re-render it after a version bump:
+    #   python tools/render_splash.py
+    from spinzero import __version__
+
+    assert splash.SPLASH_VERSION_FILE.read_text().strip() == __version__

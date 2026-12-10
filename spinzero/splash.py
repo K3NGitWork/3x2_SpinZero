@@ -18,6 +18,7 @@ from pathlib import Path
 WIDTH, HEIGHT = 320, 170
 FRAME_BYTES = WIDTH * HEIGHT * 2
 SPLASH_FILE = Path(__file__).parent / "assets" / "splash.bin"
+SPLASH_VERSION_FILE = SPLASH_FILE.with_suffix(".version")  # the version drawn into splash.bin
 ARM_FRAMES = 18  # first frames: arm swings in, ~30 fps
 DOT_PERIOD_S = 0.4  # then the last frames cycle as dots
 ARM_PERIOD_S = 1 / 30

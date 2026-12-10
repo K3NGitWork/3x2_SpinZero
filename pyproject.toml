@@ -24,7 +24,7 @@ version = { attr = "spinzero.__version__" }
 include = ["spinzero*"]
 
 [tool.setuptools.package-data]
-spinzero = ["config.example.yaml", "assets/*.png", "assets/icons/*.png"]
+spinzero = ["config.example.yaml", "assets/*.png", "assets/icons/*.png", "assets/splash.bin", "assets/splash.version"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

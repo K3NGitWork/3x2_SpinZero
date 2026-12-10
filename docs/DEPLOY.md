@@ -73,6 +73,12 @@ sudo apt-get remove spinzero
 rm -rf ~/.config/SpinZero ~/.local/state/SpinZero ~/.local/share/SpinZero   # settings, logs, pairing
 ```
 
+## New version
+
+1. Set `__version__` in `spinzero/__init__.py` and `version` in `app-builder.json` to the new version.
+2. Run `python tools/render_splash.py`: the start screen shows the version, drawn into `spinzero/assets/splash.bin`.
+3. Run `pytest` (it checks both steps), then build with `packaging/build_deb.sh`.
+
 ## Not yet tested on hardware
 
 The build has only run in a cloud container so far. These need a check on a real CardputerZero:
