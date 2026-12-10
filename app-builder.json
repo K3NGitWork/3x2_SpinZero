@@ -5,7 +5,7 @@
   "description": "Music Assistant speaker and Home Assistant remote. Plays synced multi-room audio from Music Assistant with track info and artwork, and runs your Home Assistant lights, scenes and scripts from the keyboard.",
   "author": "K3NGitWork",
   "homepage": "https://github.com/K3NGitWork/3x2_SpinZero",
-  "license": "TODO: choose a license before submitting",
+  "license": "Apache-2.0",
   "categories": ["Media", "Lifestyle"],
   "icon": "spinzero/assets/launcher_icon.png",
   "screenshots": [

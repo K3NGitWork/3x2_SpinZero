@@ -41,6 +41,7 @@ install -m 0644 packaging/spinzero.desktop "$STAGE/usr/share/APPLaunch/applicati
 # APPLaunch resolves Icon= relative to /usr/share/APPLaunch; stock apps use 100x100 RGBA PNGs there.
 install -m 0644 spinzero/assets/launcher_icon.png "$STAGE/usr/share/APPLaunch/share/images/spinzero.png"
 install -m 0644 spinzero/config.example.yaml "$STAGE/usr/share/doc/spinzero/config.example.yaml"
+install -m 0644 LICENSE "$STAGE/usr/share/doc/spinzero/copyright"
 
 SIZE_KB="$(du -sk "$STAGE/usr" | cut -f1)"
 cat > "$STAGE/DEBIAN/control" <<CONTROL
