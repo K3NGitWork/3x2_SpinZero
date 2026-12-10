@@ -1,0 +1,43 @@
+#!/bin/sh
+# SpinZero postinst: runs as root when the package is installed, whether by the
+# CardputerZero AppStore, apt or install.sh.
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Byte-compile once so the first launch is fast.
+    python3 -m compileall -q /usr/lib/spinzero >/dev/null 2>&1 || true
+
+    # SpinZero runs as the logged-in user (APPLaunch starts apps as pi, uid
+    # 1000) and needs the keyboard (input), the framebuffer (video) and sound
+    # (audio). The AppStore installs the package without install.sh, so add
+    # that user to the groups here. Prefer whoever ran sudo, then pi, then
+    # the first regular account.
+    target=""
+    for candidate in "${SUDO_USER:-}" pi "$(getent passwd 1000 | cut -d: -f1)"; do
+        if [ -n "$candidate" ] && [ "$candidate" != root ] && id -u "$candidate" >/dev/null 2>&1; then
+            target="$candidate"
+            break
+        fi
+    done
+
+    if [ -n "$target" ]; then
+        added=""
+        for grp in input video audio; do
+            getent group "$grp" >/dev/null 2>&1 || continue
+            if id -nG "$target" | tr ' ' '\n' | grep -qx "$grp"; then
+                continue
+            fi
+            if command -v gpasswd >/dev/null 2>&1; then
+                gpasswd -a "$target" "$grp" >/dev/null 2>&1 || true
+            else
+                usermod -aG "$grp" "$target" 2>/dev/null || true
+            fi
+            added="$added $grp"
+        done
+        if [ -n "$added" ]; then
+            echo "SpinZero: added $target to:$added. Restart the CardputerZero once so this takes effect."
+        fi
+    fi
+fi
+
+exit 0

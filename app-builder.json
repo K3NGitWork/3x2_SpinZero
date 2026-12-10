@@ -1,29 +1,33 @@
 {
-  "name": "SpinZero",
-  "package": "spinzero",
-  "version": "0.1.0",
-  "description": "Music Assistant speaker and Home Assistant remote. Plays synced multi-room audio from Music Assistant with track info and artwork, and runs your Home Assistant lights, scenes and scripts from the keyboard.",
-  "author": "K3NGitWork",
-  "homepage": "https://github.com/K3NGitWork/3x2_SpinZero",
-  "license": "Apache-2.0",
-  "categories": ["Media", "Lifestyle"],
-  "icon": "spinzero/assets/launcher_icon.png",
-  "screenshots": [
-    "docs/screenshots/03_now_playing.png",
-    "docs/screenshots/07_home_assistant.png",
-    "docs/screenshots/02_pairing.png",
-    "docs/screenshots/05_idle.png"
-  ],
-  "entry": "/usr/bin/spinzero",
-  "desktop": "packaging/spinzero.desktop",
-  "build": "packaging/build_deb.sh",
-  "permissions": {
-    "network": true,
-    "audio": true,
-    "input": true,
-    "framebuffer": true,
-    "root": false
-  },
-  "config": "~/.config/SpinZero/config.yaml",
-  "share_code": "SPIN"
+  "package_name": "spinzero",
+  "app_name": "SpinZero",
+  "bin_name": "spinzero",
+  "version": "1.0.0",
+  "description": "Music Assistant speaker and Home Assistant remote for the CardputerZero",
+  "store": {
+    "summary": "Music Assistant speaker and Home Assistant remote for the CardputerZero.",
+    "description": "SpinZero turns the CardputerZero into a Music Assistant speaker and a Home Assistant remote. It joins Music Assistant as a Sendspin player and plays in sync with your other rooms, showing the track, cover, time and volume. A second screen runs nine Home Assistant lights, switches, scenes or scripts a page. Every key keeps its job on both screens: 5 plays, pauses or runs, 7 and 8 set the volume, 3 and 9 switch screens, Fn+H shows the rest. It talks only to your own Music Assistant and Home Assistant. Settings live in ~/.config/SpinZero/config.yaml. Help: https://k3ngitwork.github.io/3x2_Pages/spinzero/support/",
+    "categories": ["Media", "Lifestyle"],
+    "screenshots": [
+      "docs/screenshots/03_now_playing.png",
+      "docs/screenshots/07_home_assistant.png",
+      "docs/screenshots/02_pairing.png",
+      "docs/screenshots/10_help_now.png",
+      "docs/screenshots/01_waiting.png"
+    ],
+    "icon": "spinzero/assets/icon_256.png",
+    "license": "Apache-2.0",
+    "source_repo": "https://github.com/K3NGitWork/3x2_SpinZero",
+    "author": { "github": "K3NGitWork", "display_name": "K3NGitWork" },
+    "share_code": "SPIN",
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": true,
+      "additional_hardware": false,
+      "background_service": false,
+      "external_display": false
+    }
+  }
 }
