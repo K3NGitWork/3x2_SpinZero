@@ -1,0 +1,29 @@
+{
+  "name": "SpinZero",
+  "package": "spinzero",
+  "version": "0.1.0",
+  "description": "Music Assistant speaker and Home Assistant remote. Plays synced multi-room audio from Music Assistant with track info and artwork, and runs your Home Assistant lights, scenes and scripts from the keyboard.",
+  "author": "K3NGitWork",
+  "homepage": "https://github.com/K3NGitWork/3x2_SpinZero",
+  "license": "Apache-2.0",
+  "categories": ["Media", "Lifestyle"],
+  "icon": "spinzero/assets/launcher_icon.png",
+  "screenshots": [
+    "docs/screenshots/03_now_playing.png",
+    "docs/screenshots/07_home_assistant.png",
+    "docs/screenshots/02_pairing.png",
+    "docs/screenshots/05_idle.png"
+  ],
+  "entry": "/usr/bin/spinzero",
+  "desktop": "packaging/spinzero.desktop",
+  "build": "packaging/build_deb.sh",
+  "permissions": {
+    "network": true,
+    "audio": true,
+    "input": true,
+    "framebuffer": true,
+    "root": false
+  },
+  "config": "~/.config/SpinZero/config.yaml",
+  "share_code": "SPIN"
+}

@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+cairosvg>=2.7   # tools/render_assets.py only
+pygame>=2.5     # --windowed only

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SpinZero
+Comment=Music Assistant speaker and Home Assistant remote
+Exec=/usr/bin/spinzero
+Icon=share/images/spinzero.png
+Terminal=false
+Categories=AudioVideo;Audio;Player;
