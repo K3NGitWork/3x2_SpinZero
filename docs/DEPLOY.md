@@ -6,7 +6,6 @@ SpinZero ships as a Debian package that puts it in the CardputerZero launcher. I
 
 - A CardputerZero on the stock image (Debian Trixie, arm64), on your Wi-Fi, with SSH on.
 - Music Assistant with the Sendspin player provider turned on, on the same network.
-- Optional: Home Assistant and a long-lived access token (your profile > Security > Long-lived access tokens).
 
 ## 1. Install
 
@@ -26,17 +25,7 @@ The package is about 50 to 70 MB (about 210 MB installed), mostly the audio deco
 
 ## 2. Configure
 
-Edit `~/.config/SpinZero/config.yaml` on the device (it is created on first start, readable only by you):
-
-```yaml
-home_assistant:
-  url: "http://homeassistant.local:8123"
-  token: "eyJ..."          # or set SPINZERO_HA_TOKEN in the environment
-  entities:
-    - entity_id: light.living_room
-      name: "Ceiling"
-    - entity_id: scene.movie_time
-```
+SpinZero works without editing anything. Its settings are in `~/.config/SpinZero/config.yaml` on the device (created on first start, readable only by you).
 
 Every option is explained in [config.example.yaml](../config.example.yaml). A mistake in the file shows a CONFIG ERROR screen naming the field.
 
@@ -63,7 +52,6 @@ If mDNS does not work on your network, set `sendspin.mode: connect` and `sendspi
 | `Cannot start: /dev/fb0` | Not in the `video` group, or not running on the device. |
 | Waiting screen stays, MA icon red | Music Assistant cannot reach port 8928. Check the network, or use `mode: connect`. |
 | "Audio device not found" | Install `pipewire-alsa` (the .deb depends on it) so the `default` output exists. Otherwise check `aplay -l` and set `sendspin.audio_device`. |
-| HA screen says TOKEN REJECTED | Create a new long-lived token, put it in the config, press Ctrl+R. |
 | Out of sync with other speakers | Adjust `sendspin.output_delay_ms` (or the delay in Music Assistant). |
 
 ## Uninstall

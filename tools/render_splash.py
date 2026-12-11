@@ -34,7 +34,7 @@ def frame(arm: int, dots: int) -> bytes:
     c.text(x, 30, "SpinZero", font("sans", 15), FG, line_height=18)
     mono = font("mono", 12)
     c.text(x, 56, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
-    c.text(x, 71, "+ HOME ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
+    c.text(x, 71, "SPEAKER + REMOTE", mono, DIM, line_height=15, spacing=0.5)
     right = c.text(x, 102, "STARTING", mono, ORANGE, line_height=15, spacing=1)
     c.dots(right + 6, 109, ORANGE, dots)
     return to_rgb565(c.image)
