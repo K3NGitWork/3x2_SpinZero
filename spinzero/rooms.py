@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .library import window
 from .state import AppState, Room
 
 VISIBLE_ROWS = 4  # 28 px rows between the status bar and the bottom bar
@@ -109,13 +110,7 @@ def selected_index(s: AppState, rows: list[RoomRow]) -> int:
 
 def visible_top(s: AppState, rows: list[RoomRow]) -> int:
     """First row on screen: keeps the selection in view and moves as little as possible."""
-    index = selected_index(s, rows)
-    top = min(s.rooms_top, max(0, len(rows) - VISIBLE_ROWS))
-    if index < top:
-        top = index
-    elif index >= top + VISIBLE_ROWS:
-        top = index - VISIBLE_ROWS + 1
-    return top
+    return window(selected_index(s, rows), s.rooms_top, len(rows), VISIBLE_ROWS)
 
 
 class RoomsScreen:

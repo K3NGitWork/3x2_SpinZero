@@ -51,6 +51,18 @@ ICONS: dict[str, str] = {
     "group": '<rect x="2" y="5" width="9" height="15" rx="1.5"/><rect x="13" y="5" width="9" height="15" rx="1.5"/>'
     '<circle cx="6.5" cy="14" r="2"/><circle cx="17.5" cy="14" r="2"/>',
     "cast": '<path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.5"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+    "pin": '<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>',
+    "heart": '<path d="M12 20s-8-5-8-11a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z"/>',
+    "library": '<path d="M4 4v16M9 4v16M14 5l5 15"/>',
+    "folder": '<path d="M3 6h7l2 2h9v11H3z"/>',
+    "artist": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    "album": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+    "track": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    "playlist": '<path d="M3 6h12M3 12h12M3 18h7"/><path d="M17 18V9l4-1"/><circle cx="15" cy="18" r="2"/>',
+    "radio": '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l9-5"/><circle cx="15" cy="14" r="2.5"/>',
+    "podcast": '<circle cx="12" cy="10" r="3"/><path d="M12 14v7M6 15a8 8 0 1 1 12 0"/>',
+    "audiobook": '<path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/>',
     "arrow_up": '<path d="M12 20V5M6 11l6-6 6 6"/>',
     "arrow_down": '<path d="M12 4v15M6 13l6 6 6-6"/>',
     "check": '<path d="M5 12l5 5 9-10"/>',
@@ -58,7 +70,7 @@ ICONS: dict[str, str] = {
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "speaker", "cast", "group", "headphones", "shuffle", "repeat")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play", "check")],
     ("pause", 12, 4.0),
     ("power", 12, 2.5),

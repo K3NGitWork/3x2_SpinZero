@@ -1,0 +1,385 @@
+"""The Library screen: home, browse and search as one drill-down list.
+
+The top level holds Search, Pinned, Recently played, Favorites, Library and
+Services. Opening a row pushes a :class:`ListPage` on ``AppState.library_stack``;
+Esc / Backspace pops it. Pages load from Music Assistant 50 rows at a time as
+the selection nears the end, and a page load that arrives after the user moved
+on is dropped (``generation``).
+
+Key 5 follows the row: open folders, albums, artists and playlists; play an
+album's Play row; shuffle its Shuffle row; play a track (or radio, episode)
+now, replacing the queue. Holding 5 adds a track to the end of the queue. N
+plays next, P pins / unpins (pins live on this device, see :mod:`pins`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from .pins import MAX_PINS, PinStore
+from .state import AppState
+
+logger = logging.getLogger(__name__)
+
+PAGE = 50
+LOAD_AHEAD = 5  # load the next page when the selection is this close to the end
+SEARCH_DELAY_S = 0.3  # search after the last key
+
+# media types that start playback when chosen, and those that open a list
+TRACK_TYPES = frozenset({"track", "radio", "podcast_episode", "audiobook"})
+OPENABLE_TYPES = frozenset({"artist", "album", "playlist", "podcast", "folder"})
+FILTERS: tuple[str, ...] = ("all", "artist", "album", "track", "playlist", "radio")
+FILTER_LABELS = {"all": "ALL", "artist": "ARTISTS", "album": "ALBUMS", "track": "TRACKS", "playlist": "PLAYLISTS", "radio": "RADIO"}
+FILTERED_SOURCES = frozenset({"favorites", "search"})
+
+ROOT: tuple[tuple[str, str, str], ...] = (
+    ("Search…", "search", "search"),
+    ("Pinned", "pin", "pinned"),
+    ("Recently played", "clock", "recent"),
+    ("Favorites", "heart", "favorites"),
+    ("Library", "library", "library"),
+    ("Services", "folder", "services"),
+)
+LIBRARY_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("Artists", "artist"),
+    ("Albums", "album"),
+    ("Tracks", "track"),
+    ("Playlists", "playlist"),
+    ("Radio", "radio"),
+    ("Podcasts", "podcast"),
+    ("Audiobooks", "audiobook"),
+)
+
+
+@dataclass
+class LibItem:
+    """One row: a folder to open, a media item, or an action (Play / Shuffle of an album)."""
+
+    title: str
+    subtitle: str = ""
+    kind: Literal["folder", "media", "action"] = "media"
+    media_type: str = ""
+    uri: str = ""
+    source: str = ""  # folders: what to load when opened
+    action: str = ""  # actions: play | shuffle
+    image_url: str | None = None
+    icon: str = ""  # shown when there is no cover
+    payload: Any = None  # the Music Assistant item, for follow-up calls
+
+    @property
+    def is_track(self) -> bool:
+        return self.kind == "media" and self.media_type in TRACK_TYPES
+
+    @property
+    def opens(self) -> bool:
+        return self.kind == "folder" or (self.kind == "media" and self.media_type in OPENABLE_TYPES)
+
+    @property
+    def pinnable(self) -> bool:
+        return self.kind == "media" and bool(self.uri)
+
+    def to_pin(self) -> dict[str, str]:
+        return {"title": self.title, "subtitle": self.subtitle, "media_type": self.media_type, "uri": self.uri, "image_url": self.image_url or ""}
+
+    @classmethod
+    def from_pin(cls, d: dict[str, str]) -> LibItem:
+        return cls(d["title"], d["subtitle"], "media", d["media_type"], d["uri"], image_url=d["image_url"] or None, icon=d["media_type"])
+
+
+@dataclass
+class ListPage:
+    """One level of the drill-down, with its selection and paging."""
+
+    title: str
+    source: str
+    parent: LibItem | None = None  # the item this page was opened from
+    items: list[LibItem] = field(default_factory=list)
+    selected: int = 0
+    top: int = 0
+    loading: bool = False
+    done: bool = False  # every page loaded
+    error: str | None = None
+    filter: str = "all"
+    generation: int = 0  # bumps on reload, so late page loads are dropped
+
+    def selected_item(self) -> LibItem | None:
+        return self.items[self.selected] if 0 <= self.selected < len(self.items) else None
+
+    @property
+    def filtered(self) -> bool:
+        return self.source in FILTERED_SOURCES
+
+
+def window(selected: int, top: int, total: int, visible: int) -> int:
+    """First row on screen: keeps ``selected`` in view and moves as little as possible."""
+    top = min(top, max(0, total - visible))
+    if selected < top:
+        return selected
+    if selected >= top + visible:
+        return selected - visible + 1
+    return top
+
+
+def visible_rows(page: ListPage) -> int:
+    """Filtered pages (Favorites, Search) give one row to the filter / search line."""
+    return 3 if page.filtered else 4
+
+
+def breadcrumb(stack: list[ListPage]) -> str:
+    """``LIBRARY › ALBUMS › Saltglass Harbour``, shortened to the last two levels below the top."""
+    titles = [p.title for p in stack[1:]]
+    return " › ".join(["LIB", *titles[-2:]]) if titles else "LIBRARY"
+
+
+def root_page() -> ListPage:
+    items = [LibItem(t, kind="folder" if src != "search" else "action", source=src, action="search" if src == "search" else "", icon=icon) for t, icon, src in ROOT]
+    return ListPage("LIBRARY", "root", items=items, done=True)
+
+
+def library_page() -> ListPage:
+    items = [LibItem(t, kind="folder", source=f"lib:{mt}", icon=mt) for t, mt in LIBRARY_CATEGORIES]
+    return ListPage("LIBRARY", "library", items=items, done=True)
+
+
+class LibraryScreen:
+    """Key actions of the Library screen. Music Assistant calls go through ``remote``."""
+
+    def __init__(self, state: AppState, remote: Any, pins: PinStore | None = None) -> None:
+        self._state = state
+        self._remote = remote
+        self._pins = pins or PinStore()
+        self._search_task: asyncio.Task[None] | None = None
+        self._loads: set[asyncio.Task[None]] = set()
+        state.pins = self._pins.load()
+
+    # -- navigation --------------------------------------------------------
+
+    @property
+    def page(self) -> ListPage:
+        s = self._state
+        if not s.library_stack:
+            s.library_stack.append(root_page())
+        return s.library_stack[-1]
+
+    def reset(self) -> None:
+        """Back to the top level (on reconnect, the old pages are stale)."""
+        s = self._state
+        s.library_stack.clear()
+        s.library_stack.append(root_page())
+        s.update(search_focus=False)
+        s.touch()
+
+    def move(self, step: int) -> None:
+        page = self.page
+        if not page.items:
+            return
+        page.selected = max(0, min(len(page.items) - 1, page.selected + step))
+        page.top = window(page.selected, page.top, len(page.items), visible_rows(page))
+        self._state.touch()
+        if not page.done and not page.loading and page.selected >= len(page.items) - LOAD_AHEAD:
+            self._load(page)
+
+    def back(self) -> bool:
+        """One level up. False at the top level (Esc then goes to Now Playing)."""
+        s = self._state
+        if s.search_focus and self.page.source == "search":
+            if s.search_text:
+                self._set_search("")  # Esc clears first, then leaves
+                return True
+            s.update(search_focus=False)
+        if len(s.library_stack) <= 1:
+            return False
+        s.library_stack.pop()
+        s.touch()
+        return True
+
+    def open_search(self) -> None:
+        """"/" from anywhere: the search page with the cursor in the field."""
+        s = self._state
+        if self.page.source != "search":
+            s.library_stack[:] = [root_page(), ListPage("SEARCH", "search", done=True)]
+        s.update(view="library", search_focus=True)
+        s.touch()
+
+    def change_filter(self, step: int) -> None:
+        page = self.page
+        if not page.filtered:
+            return
+        page.filter = FILTERS[(FILTERS.index(page.filter) + step) % len(FILTERS)]
+        if page.source == "search":
+            self._schedule_search(0)
+        else:
+            self._reload(page)
+
+    # -- text in the search field -----------------------------------------
+
+    def type_char(self, char: str) -> None:
+        if len(self._state.search_text) < 64:
+            self._set_search(self._state.search_text + char)
+
+    def delete_char(self) -> None:
+        self._set_search(self._state.search_text[:-1])
+
+    def leave_field(self) -> None:
+        """Enter / Down: into the results."""
+        if self.page.items:
+            self._state.update(search_focus=False)
+
+    def _set_search(self, text: str) -> None:
+        self._state.update(search_text=text)
+        self._schedule_search(SEARCH_DELAY_S if text.strip() else 0)  # an empty field clears at once
+
+    def _schedule_search(self, delay: float) -> None:
+        if self._search_task is not None:
+            self._search_task.cancel()
+        self._search_task = asyncio.get_running_loop().create_task(self._search(delay))
+
+    async def _search(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        s, page = self._state, self.page
+        if page.source != "search":
+            return
+        text = s.search_text.strip()
+        page.generation += 1
+        gen = page.generation
+        if not text:
+            page.items, page.selected, page.top, page.error, page.loading = [], 0, 0, None, False
+            s.touch()
+            return
+        page.loading = True
+        s.touch()
+        try:
+            items = await self._remote.search(text, page.filter)
+            error = None
+        except Exception as exc:  # noqa: BLE001 - shown on the page, never raised into the UI
+            logger.warning("Search failed: %s", exc)
+            items, error = [], "SEARCH FAILED"
+        if page.generation != gen:
+            return
+        page.items, page.selected, page.top, page.error, page.loading, page.done = items, 0, 0, error, False, True
+        s.touch()
+
+    # -- loading -------------------------------------------------------------
+
+    def _push(self, page: ListPage) -> None:
+        self._state.library_stack.append(page)
+        self._state.touch()
+        self._load(page)
+
+    def _reload(self, page: ListPage) -> None:
+        page.items, page.selected, page.top, page.done, page.error, page.loading = [], 0, 0, False, None, False
+        page.generation += 1
+        self._load(page)
+
+    def _load(self, page: ListPage) -> None:
+        if page.source == "pinned":
+            page.items = [LibItem.from_pin(p) for p in self._state.pins]
+            page.done = True
+            self._state.touch()
+            return
+        page.loading = True
+        self._state.touch()
+        task = asyncio.get_running_loop().create_task(self._load_page(page, page.generation, len(page.items)))
+        self._loads.add(task)
+        task.add_done_callback(self._loads.discard)
+
+    async def _load_page(self, page: ListPage, gen: int, offset: int) -> None:
+        try:
+            items, done = await self._remote.children(page.source, page.parent, offset, page.filter)
+            error = None
+        except Exception as exc:  # noqa: BLE001 - shown on the page
+            logger.warning("Loading %s failed: %s", page.source, exc)
+            items, done, error = [], True, "COULD NOT LOAD"
+        if page.generation != gen:
+            return
+        page.items.extend(items)
+        page.done, page.error, page.loading = done, error, False
+        self._state.touch()
+
+    # -- actions on the selected row -------------------------------------------
+
+    async def select(self) -> None:
+        """5 / Enter: open, play the Play row, shuffle the Shuffle row, or play a track now."""
+        page = self.page
+        item = page.selected_item()
+        if item is None:
+            return
+        if item.kind == "action" and item.action == "search":
+            self.open_search()
+        elif item.kind == "action":
+            await self._play(page.parent or item, "replace", shuffle=item.action == "shuffle")
+        elif item.opens:
+            item = await self._resolve(item)
+            if item is None:
+                return
+            if item.kind == "folder":
+                source = item.source or "library"
+                self._push(library_page() if source == "library" else ListPage(item.title.upper(), source, parent=item))
+            else:
+                self._push(ListPage(item.title, "item", parent=item))
+        else:
+            await self._play(item, "replace")
+
+    async def add_to_queue(self) -> None:
+        """Hold 5: a track goes to the end of the queue. Other rows: nothing."""
+        item = self.page.selected_item()
+        if item is not None and item.is_track:
+            await self._play(item, "add")
+
+    async def play_next(self) -> None:
+        item = self.page.selected_item()
+        if item is None:
+            return
+        if item.kind == "action":
+            item = self.page.parent
+        if item is not None and item.kind == "media":
+            await self._play(item, "next")
+
+    def toggle_pin(self) -> None:
+        s = self._state
+        item = self.page.selected_item()
+        if item is None or not item.pinnable:
+            return
+        pins = [p for p in s.pins if p["uri"] != item.uri]
+        if len(pins) < len(s.pins):
+            s.show_toast("Unpinned")
+        elif len(pins) >= MAX_PINS:
+            s.show_toast(f"{MAX_PINS} pins already · unpin one first")
+            return
+        else:
+            pins.append(item.to_pin())
+            s.show_toast("Pinned")
+        s.pins = pins
+        self._pins.save(pins)
+        if self.page.source == "pinned":
+            self.page.items = [LibItem.from_pin(p) for p in pins]
+            self.page.selected = min(self.page.selected, max(0, len(pins) - 1))
+        s.touch()
+
+    def is_pinned(self, item: LibItem) -> bool:
+        return any(p["uri"] == item.uri for p in self._state.pins) if item.uri else False
+
+    async def _resolve(self, item: LibItem) -> LibItem | None:
+        """A pin stores only the uri: look the full item up before opening it."""
+        if item.payload is not None or item.kind != "media":
+            return item
+        try:
+            return await self._remote.resolve(item)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Cannot open %s: %s", item.uri, exc)
+            self._state.show_toast("Not found in Music Assistant")
+            return None
+
+    async def _play(self, item: LibItem, option: str, *, shuffle: bool = False) -> None:
+        s = self._state
+        player_id = s.self_room_id if s.active_is_self else s.active_player_id
+        if player_id is None or player_id not in s.rooms:
+            s.show_toast(f"{s.player_name} is not in Music Assistant yet")
+            return
+        if await self._remote.play(player_id, item, option, shuffle=shuffle):
+            room = s.active_label
+            s.show_toast({"add": "Added to queue", "next": "Plays next"}.get(option, f"Playing in {room}"))
+

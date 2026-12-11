@@ -10,6 +10,7 @@ import logging
 import logging.handlers
 import signal
 import sys
+import tempfile
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,8 @@ from .control import ActiveRoom
 from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
+from .library import LibItem, LibraryScreen, ListPage, root_page
+from .pins import PinStore
 from .rooms import RoomsScreen
 from .state import AppState, view_step
 from .ui import UI, Renderer
@@ -98,6 +101,7 @@ class App:
         self.remote: Any = None  # Music Assistant API: login, rooms (later library, queue, sound)
         self.room: Any = None  # routes transport and volume to the active room
         self.rooms: Any = None  # the Rooms screen's actions
+        self.library: Any = None  # the Library screen's actions
         self._hold: tuple[str, asyncio.TimerHandle] | None = None  # key 5 is down: (screen, hold timer)
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
@@ -127,6 +131,7 @@ class App:
             self.remote = MockMA(self.state)
             self.room = ActiveRoom(self.state, self.sendspin, self.remote)
             self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
+            self.library = LibraryScreen(self.state, self.remote, PinStore(Path(tempfile.gettempdir()) / "spinzero-mock-pins.json"))  # never the real pins
             return
         from .ma_client import MAService
         from .sendspin_client import SendspinService
@@ -135,6 +140,7 @@ class App:
         self.remote = MAService(self.config.music_assistant, self.state)
         self.room = ActiveRoom(self.state, self.sendspin, self.remote)
         self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
+        self.library = LibraryScreen(self.state, self.remote)
 
     def stop(self) -> None:
         self._stop.set()
@@ -241,6 +247,9 @@ class App:
             if self._login_key(event):
                 return
         s = self.state
+        if s.view == "library" and s.search_focus and not s.help_open and not event.ctrl and not s.login_open:
+            if self._search_key(event):
+                return
         if event.key == "KEY_5" and not event.ctrl and not s.help_open and hold_action(s.view) is not None:
             # Acts on release: a short press is the main action, holding is the second one.
             if event.repeat:
@@ -282,6 +291,25 @@ class App:
 
     def on_window_key(self, key: str, ctrl: bool, shift: bool = False, up: bool = False) -> None:
         self.on_key(KeyEvent(key, ctrl=ctrl, shift=shift, up=up))
+
+    def _search_key(self, event: KeyEvent) -> bool:
+        """Typing in the Library search field. False for keys that keep their meaning (media keys)."""
+        lib, key = self.library, event.key
+        if key == "KEY_ESC":
+            if not lib.back():
+                self.state.update(view="now")
+        elif key in ("KEY_ENTER", "KEY_DOWN", "KEY_TAB"):
+            lib.leave_field()
+        elif key == "KEY_BACKSPACE":
+            lib.delete_char()
+        elif key == "KEY_UP":
+            pass
+        else:
+            char = key_char(key, shift=event.shift)
+            if char is None:
+                return False
+            lib.type_char(char)
+        return True
 
     def _login_key(self, event: KeyEvent) -> bool:
         """Typing on the login screen. Returns False for keys that keep their usual meaning (media keys)."""
@@ -330,6 +358,8 @@ class App:
                         s.update(help_open=False)
                     elif s.ma_status == "pairing" and s.pairing_code:
                         await self.sendspin.cancel_pairing()
+                    elif s.view == "library" and self.library.back():
+                        pass  # one level up
                     elif s.view != "now":
                         s.update(view="now")
                     else:
@@ -339,7 +369,7 @@ class App:
                 case _ if action in GO_VIEW:
                     s.update(view=GO_VIEW[action])
                 case Action.SEARCH:
-                    s.update(view="library")  # the search field arrives with the Library screen
+                    self.library.open_search()
                 case Action.PLAY_PAUSE:
                     await room.play_pause()
                 case Action.NEXT_TRACK:
@@ -379,8 +409,22 @@ class App:
                     await self.rooms.change_volume(ui.volume_step if action is Action.ROW_VOL_UP else -ui.volume_step)
                 case Action.EXPAND | Action.COLLAPSE:
                     self.rooms.expand(action is Action.EXPAND)
+                case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "library":
+                    self.library.move(-1 if action is Action.SELECT_UP else 1)
+                case Action.SELECT if s.view == "library":
+                    await self.library.select()
+                case Action.ADD_TO_QUEUE:
+                    await self.library.add_to_queue()
+                case Action.PLAY_NEXT if s.view == "library":
+                    await self.library.play_next()
+                case Action.PIN:
+                    self.library.toggle_pin()
+                case Action.LEVEL_UP:
+                    self.library.back()
+                case Action.FILTER_PREV | Action.FILTER_NEXT:
+                    self.library.change_filter(-1 if action is Action.FILTER_PREV else 1)
                 case Action.SELECT_UP | Action.SELECT_DOWN | Action.SELECT | Action.SELECT_HOLD:
-                    pass  # Library, Queue and Sound fill in from step 5 on
+                    pass  # Queue and Sound fill in from step 6 on
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
 
@@ -418,7 +462,7 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
 
 async def render_screenshots(out_dir: Path) -> list[Path]:
     """Render every screen with mock data into ``out_dir``."""
-    from .mock import MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_rooms
+    from .mock import MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_rooms
 
     out_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
@@ -517,6 +561,30 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.rooms_expanded.add("living")
     s.update(view="rooms", rooms_cursor="living/dining", rooms_top=1)
     shot("23_rooms_group_open", s)
+
+    s = remote_base("kitchen")
+    s.update(view="library")
+    s.library_stack[:] = [root_page()]
+    s.library_stack[0].selected = 1
+    s.pins = [mock_library()["album"][1].to_pin()]
+    shot("24_library_root", s)
+
+    s = remote_base(None)
+    lib = mock_library()
+    album = lib["album"][2]
+    s.pins = [album.to_pin()]
+    tracks = [t for t in lib["track"] if t.subtitle.endswith(album.title)]
+    page = ListPage(album.title, "item", parent=album, items=[LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle"), *tracks], done=True)
+    page.selected, page.top = 2, 0
+    s.library_stack[:] = [root_page(), ListPage("ALBUMS", "lib:album", items=lib["album"], done=True), page]
+    s.update(view="library")
+    shot("25_library_album", s)
+
+    s = remote_base(None)
+    found = [i for items in lib.values() for i in items if "aino" in f"{i.title} {i.subtitle}".lower()]
+    s.library_stack[:] = [root_page(), ListPage("SEARCH", "search", items=found, done=True)]
+    s.update(view="library", search_text="aino", search_focus=True)
+    shot("26_library_search", s, now=0.0)
 
     s = base()
     s.update(view="queue", api_status="offline")

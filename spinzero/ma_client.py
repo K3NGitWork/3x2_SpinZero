@@ -30,6 +30,7 @@ import aiohttp
 from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
+from .library import FILTERS, PAGE, LibItem
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
 from .state import AppState, Room
 
@@ -392,7 +393,7 @@ class MAService:
             return leader.queue_id or leader.player_id
         return (room.queue_id if room else None) or player_id
 
-    async def _call(self, name: str, *args: Any) -> bool:
+    async def _call(self, name: str, *args: Any, **kwargs: Any) -> bool:
         """Send a command; a refused one is logged and toasted, never raised into the key handler."""
         from music_assistant_client.exceptions import MusicAssistantClientException
         from music_assistant_models.errors import MusicAssistantError
@@ -403,7 +404,7 @@ class MAService:
             return False
         target, method = name.split(".")
         try:
-            await getattr(getattr(client, target), method)(*args)
+            await getattr(getattr(client, target), method)(*args, **kwargs)
         except (MusicAssistantError, MusicAssistantClientException, aiohttp.ClientError, OSError) as exc:
             logger.warning("Music Assistant refused %s: %s", name, exc)
             self._state.show_toast("Music Assistant refused that")
@@ -461,6 +462,114 @@ class MAService:
             self._state.show_toast("Already playing here")  # e.g. a member of the group that plays it
             return False
         return await self._call("player_queues.transfer", self._queue_id(source_player_id), self._queue_id(target_player_id), True)
+
+    # -- library -------------------------------------------------------------
+
+    def _item(self, item: Any) -> LibItem:
+        return lib_item_from_ma(item, self._image_url(item))
+
+    def _image_url(self, item: Any) -> str | None:
+        client = self._client
+        if client is None:
+            return None
+        try:
+            return client.get_media_item_image_url(item, size=0)
+        except Exception:  # noqa: BLE001 - a missing cover is not an error
+            return None
+
+    def _music(self) -> Any:
+        if self._client is None:
+            raise ConnectionError("not connected to Music Assistant")
+        return self._client.music
+
+    async def children(self, source: str, parent: LibItem | None, offset: int, flt: str) -> tuple[list[LibItem], bool]:
+        """One page of a Library list, and whether it was the last page."""
+        m = self._music()
+        if source == "recent":
+            items = await m.recently_played(limit=PAGE, fully_played_only=False)
+            return [self._item(i) for i in items], True
+        if source == "favorites":
+            types = [t for t in FILTERS if t != "all"] if flt == "all" else [flt]
+            per = 10 if flt == "all" else PAGE
+            out: list[LibItem] = []
+            for t in types:
+                out += [self._item(i) for i in await self._library_items(t, offset, per, favorite=True)]
+            return out, flt == "all" or len(out) < per
+        if source.startswith("lib:"):
+            items = await self._library_items(source[4:], offset, PAGE)
+            return [self._item(i) for i in items], len(items) < PAGE
+        if source == "services":
+            return [self._item(i) for i in await m.browse(None)], True
+        if source.startswith("browse:"):
+            items = await m.browse(source[7:], limit=PAGE, offset=offset)
+            return [self._item(i) for i in items], len(items) < PAGE
+        if source == "artist_tracks" and parent is not None:
+            items = await m.get_artist_tracks(*item_ref(parent), limit=PAGE, offset=offset)
+            return [self._item(i) for i in items], len(items) < PAGE
+        if source == "item" and parent is not None:
+            return await self._open(parent, offset)
+        return [], True
+
+    async def _library_items(self, media_type: str, offset: int, limit: int, *, favorite: bool | None = None) -> list[Any]:
+        m = self._music()
+        getter = {
+            "artist": m.get_library_artists,
+            "album": m.get_library_albums,
+            "track": m.get_library_tracks,
+            "playlist": m.get_library_playlists,
+            "radio": m.get_library_radios,
+            "podcast": m.get_library_podcasts,
+            "audiobook": m.get_library_audiobooks,
+        }.get(media_type)
+        if getter is None:
+            return []
+        return list(await getter(favorite=favorite, limit=limit, offset=offset, order_by="sort_name"))
+
+    async def _open(self, parent: LibItem, offset: int) -> tuple[list[LibItem], bool]:
+        """An artist (all tracks, then albums), album or playlist (Play, Shuffle, then tracks), podcast."""
+        m = self._music()
+        ref = item_ref(parent)
+        head: list[LibItem] = []
+        if parent.media_type == "artist":
+            if offset == 0:
+                head.append(LibItem("All tracks", kind="folder", source="artist_tracks", icon="track"))
+            albums = await m.get_artist_albums(*ref, limit=PAGE, offset=offset)
+            return head + [self._item(i) for i in albums], len(albums) < PAGE
+        if parent.media_type in ("album", "playlist") and offset == 0:
+            head = [LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle")]
+        if parent.media_type == "album":
+            tracks = await m.get_album_tracks(*ref, limit=PAGE, offset=offset)
+        elif parent.media_type == "playlist":
+            tracks = await m.get_playlist_tracks(*ref, limit=PAGE, offset=offset)
+        elif parent.media_type == "podcast":
+            tracks = await m.get_podcast_episodes(*ref, limit=PAGE, offset=offset)
+        elif parent.media_type == "folder" and parent.source.startswith("browse:"):
+            tracks = await m.browse(parent.source[7:], limit=PAGE, offset=offset)
+        else:
+            return [], True
+        return head + [self._item(t) for t in tracks], len(tracks) < PAGE
+
+    async def resolve(self, item: LibItem) -> LibItem:
+        """A pinned item (only its uri is kept) as a full item, so it can be opened."""
+        return self._item(await self._music().get_item_by_uri(item.uri))
+
+    async def search(self, text: str, flt: str) -> list[LibItem]:
+        """Results from the library and every service, grouped by type."""
+        from music_assistant_models.enums import MediaType
+
+        types = [MediaType(t) for t in FILTERS if t != "all"] if flt == "all" else [MediaType(flt)]
+        res = await self._music().search(text, media_types=types, limit=6 if flt == "all" else 30)
+        out: list[LibItem] = []
+        for group in (res.artists, res.albums, res.tracks, res.playlists, res.radio):
+            out += [self._item(i) for i in group]
+        return out
+
+    async def play(self, player_id: str, item: LibItem, option: str, *, shuffle: bool = False) -> bool:
+        """Play ``item`` in a room: replace (play now), next, or add (end of the queue)."""
+        from music_assistant_models.enums import QueueOption
+
+        target = self._queue_id(player_id)
+        return await self._call("player_queues.play_media", target, item.uri, QueueOption(option), shuffle=shuffle or None)
 
 
 # ---------------------------------------------------------------------------
@@ -544,3 +653,43 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
         shuffle=bool(getattr(queue, "shuffle_enabled", False)) if queue is not None else False,
         repeat=repeat if repeat in ("off", "one", "all") else "off",  # type: ignore[arg-type]
     )
+
+
+def _artists(item: Any) -> str:
+    names = [getattr(a, "name", "") for a in getattr(item, "artists", None) or []]
+    return ", ".join(n for n in names if n)
+
+
+def item_ref(item: LibItem) -> tuple[str, str]:
+    """(item_id, provider) for the music/* calls, from the item or its uri (``provider://type/id``)."""
+    p = item.payload
+    item_id = str(getattr(p, "item_id", "") or "")
+    provider = str(getattr(p, "provider", "") or "")
+    if not item_id and "://" in item.uri:
+        provider, rest = item.uri.split("://", 1)
+        item_id = rest.split("/", 1)[-1]
+    return item_id, provider
+
+
+SUBTITLES = {"artist": "Artist", "playlist": "Playlist", "radio": "Radio", "podcast": "Podcast", "podcast_episode": "Episode"}
+
+
+def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:
+    """A Library row from a Music Assistant media item, item mapping or browse folder."""
+    media_type = _enum(getattr(item, "media_type", ""))
+    name = str(getattr(item, "name", "") or getattr(item, "title", "") or "?")
+    uri = str(getattr(item, "uri", "") or "")
+    if media_type == "folder":
+        path = getattr(item, "path", None) or ""
+        return LibItem(name, kind="folder", media_type="folder", source=f"browse:{path}", uri=uri, image_url=image_url, icon="folder", payload=item)
+    if media_type == "track":
+        album = getattr(getattr(item, "album", None), "name", "")
+        subtitle = " · ".join(p for p in (_artists(item), album) if p)
+    elif media_type == "album":
+        year = getattr(item, "year", None)
+        subtitle = " · ".join(p for p in (_artists(item), str(year) if year else "") if p) or "Album"
+    elif media_type == "audiobook":
+        subtitle = _artists(item) or "Audiobook"
+    else:
+        subtitle = SUBTITLES.get(media_type, "")
+    return LibItem(name, subtitle, "media", media_type, uri, image_url=image_url, icon=media_type or "track", payload=item)

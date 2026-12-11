@@ -58,6 +58,13 @@ class Action(Enum):
     ROW_VOL_DOWN = "row_vol_down"
     EXPAND = "expand"
     COLLAPSE = "collapse"
+    # Library
+    ADD_TO_QUEUE = "add_to_queue"
+    PLAY_NEXT = "play_next"
+    PIN = "pin"
+    LEVEL_UP = "level_up"  # Backspace: one level up
+    FILTER_PREV = "filter_prev"
+    FILTER_NEXT = "filter_next"
 
 
 GO_VIEW: dict[Action, str] = {
@@ -145,17 +152,29 @@ ROOMS: dict[str, Action] = {
     "KEY_C": Action.EXPAND,
 }
 
+# Library: 5 / Enter follow the row (open, play, shuffle, play now); hold 5 adds a track to the queue.
+LIBRARY: dict[str, Action] = {
+    **LIST,
+    "KEY_N": Action.PLAY_NEXT,
+    "KEY_P": Action.PIN,
+    "KEY_BACKSPACE": Action.LEVEL_UP,
+    "KEY_LEFT": Action.FILTER_PREV,
+    "KEY_Z": Action.FILTER_PREV,
+    "KEY_RIGHT": Action.FILTER_NEXT,
+    "KEY_C": Action.FILTER_NEXT,
+}
+
 SCREENS: dict[str, dict[str, Action]] = {
     "now": NOW_PLAYING,
     "rooms": ROOMS,
-    "library": LIST,
+    "library": LIBRARY,
     "queue": LIST,
     "sound": LIST,
 }
 
 # Screens where holding 5 does something (the key bar shows an orange badge on 5).
-# Library (add track to queue) and Queue (pick up) join in steps 5 and 6.
-HOLD: dict[str, Action] = {"rooms": Action.MOVE_HERE}
+# Queue (pick up) joins in step 6.
+HOLD: dict[str, Action] = {"rooms": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE}
 
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {

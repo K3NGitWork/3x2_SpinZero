@@ -12,7 +12,8 @@ import time
 
 from PIL import Image, ImageDraw
 
-from .state import ART_PX, AppState, Room
+from .library import FILTERS, LibItem
+from .state import ART_PX, COVER_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,33 @@ def mock_rooms() -> dict[str, Room]:
 
 def load_mock_covers(state: AppState) -> None:
     for i, (*_, colors) in enumerate(TRACKS):
-        state.images.put(f"mock://{i}", ART_PX, make_artwork(*colors, size=ART_PX))
+        for px in (ART_PX, COVER_PX):
+            state.images.put(f"mock://{i}", px, make_artwork(*colors, size=px))
+
+
+ALBUMS = (
+    ("Low Tide", "Aino Vesala", 0, ("Harbour Lights", "Undertow", "Glass Coast", "Salt")),
+    ("Paper Rooms", "Hollow Pines", 1, ("Slow Motion", "Attic", "Paper Rooms")),
+    ("Afterglow", "Tessa Marlow", 2, ("Velvet", "Neon Fern", "Afterglow", "Late Train", "Kettle")),
+    ("Saltglass Harbour", "Aino Vesala", 0, ("Lantern", "North Pier")),
+)
+
+
+def mock_library() -> dict[str, list[LibItem]]:
+    """A small library: four albums, their tracks, three artists, two playlists, two radio stations."""
+    lib: dict[str, list[LibItem]] = {"album": [], "track": [], "artist": [], "playlist": [], "radio": []}
+    for album, artist, cover, tracks in ALBUMS:
+        uri = f"mock://album/{album}"
+        lib["album"].append(LibItem(album, f"{artist} · 2024", "media", "album", uri, image_url=f"mock://{cover}", icon="album"))
+        for title in tracks:
+            lib["track"].append(LibItem(title, f"{artist} · {album}", "media", "track", f"mock://track/{title}", image_url=f"mock://{cover}", icon="track"))
+    for artist in sorted({a[1] for a in ALBUMS}):
+        lib["artist"].append(LibItem(artist, "Artist", "media", "artist", f"mock://artist/{artist}", icon="artist"))
+    lib["playlist"] += [LibItem("Sunday Morning", "Playlist", "media", "playlist", "mock://playlist/sunday", icon="playlist"),
+                        LibItem("Night Drive", "Playlist", "media", "playlist", "mock://playlist/night", icon="playlist")]
+    lib["radio"] += [LibItem("Radio Harbour FM", "Radio", "media", "radio", "mock://radio/harbour", icon="radio"),
+                     LibItem("Deep Focus", "Radio", "media", "radio", "mock://radio/focus", icon="radio")]
+    return lib
 
 
 class MockMA:
@@ -250,6 +277,54 @@ class MockMA:
         target.elapsed_ms, target.elapsed_at, target.playback = source.position_ms(), time.monotonic(), "playing"
         source.playback, source.title, source.artist, source.image_url = "stopped", None, None, None
         self._state.touch()
+        return True
+
+    # -- library ---------------------------------------------------------------
+
+    async def children(self, source: str, parent: LibItem | None, offset: int, flt: str) -> tuple[list[LibItem], bool]:
+        await asyncio.sleep(0.05)
+        lib = mock_library()
+        if source == "recent":
+            return lib["track"][:2] + lib["album"][2:3] + lib["radio"][:1], True
+        if source == "favorites":
+            items = [i for t in FILTERS[1:] for i in lib.get(t, [])[:2]]
+            return [i for i in items if flt in ("all", i.media_type)], True
+        if source.startswith("lib:"):
+            return lib.get(source[4:], []), True
+        if source == "services":
+            return [LibItem("Spotify", kind="folder", media_type="folder", source="browse:spotify://", icon="folder"),
+                    LibItem("Local files", kind="folder", media_type="folder", source="browse:filesystem://", icon="folder")], True
+        if source.startswith("browse:"):
+            return lib["album"][:2], True
+        if source == "item" and parent is not None and parent.media_type in ("album", "playlist"):
+            name = parent.title
+            tracks = [t for t in lib["track"] if t.subtitle.endswith(name)] or lib["track"][:6]
+            return [LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle"), *tracks], True
+        if source == "item" and parent is not None and parent.media_type == "artist":
+            return [LibItem("All tracks", kind="folder", source="artist_tracks", icon="track"),
+                    *[a for a in lib["album"] if a.subtitle.startswith(parent.title)]], True
+        if source == "artist_tracks" and parent is not None:
+            return [t for t in lib["track"] if t.subtitle.startswith(parent.title)], True
+        return [], True
+
+    async def resolve(self, item: LibItem) -> LibItem:
+        found = next((i for items in mock_library().values() for i in items if i.uri == item.uri), None)
+        if found is None:
+            raise LookupError(item.uri)
+        return found
+
+    async def search(self, text: str, flt: str) -> list[LibItem]:
+        await asyncio.sleep(0.05)
+        needle = text.lower()
+        return [i for t in FILTERS[1:] if flt in ("all", t) for i in mock_library()[t] if needle in f"{i.title} {i.subtitle}".lower()]
+
+    async def play(self, player_id: str, item: LibItem, option: str, *, shuffle: bool = False) -> bool:
+        if option == "replace" and item.media_type == "track":
+            room = self._room(player_id)
+            room.title, room.artist = item.title, item.subtitle.split(" · ")[0]
+            room.image_url, room.playback = item.image_url, "playing"
+            room.elapsed_ms, room.elapsed_at, room.duration_ms = 0, time.monotonic(), 200_000
+            self._state.touch()
         return True
 
     async def seek(self, player_id: str, position_ms: int) -> None:

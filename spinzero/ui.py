@@ -16,9 +16,10 @@ from PIL import Image
 
 from . import render as r
 from .keymap import hold_action
-from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
+from .library import FILTER_LABELS, LibItem, ListPage, breadcrumb, root_page, visible_rows, window
 from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, SELECTED, TOAST_BG, WARM, Canvas, ellipsize, font
-from .state import TAB_LABELS, VIEW_TITLES, AppState, NowPlaying, format_time, view_step
+from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
+from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, AppState, NowPlaying, format_time, view_step
 
 logger = logging.getLogger(__name__)
 
@@ -471,7 +472,9 @@ class Renderer:
 
     def _list_screen(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
         """The frame every list screen shares; the lists themselves arrive in steps 4 to 7."""
-        self._status_bar(c, s, VIEW_TITLES[s.view], wall)
+        page = (s.library_stack or [root_page()])[-1]
+        label = ellipsize(breadcrumb(s.library_stack), font("mono", 12), 150) if s.view == "library" else VIEW_TITLES[s.view]
+        self._status_bar(c, s, label, wall)
         mono = font("mono", 12)
         if not s.api_ready:
             c.text(160, 46, "NOT CONNECTED TO", mono, DIM, line_height=15, spacing=1, anchor="m")
@@ -483,9 +486,14 @@ class Renderer:
                 c.dots(x + 6, 99, ORANGE, self._phase(now))
         elif s.view == "rooms":
             self._rooms(c, s)
+        elif s.view == "library":
+            self._library(c, s, page, now)
         else:
             c.text(160, 54, "COMING SOON", mono, DIM, line_height=15, spacing=1, anchor="m")
         hold = hold_action(s.view) is not None
+        if s.view == "library":  # holding 5 only adds tracks
+            item = page.selected_item()
+            hold = item is not None and item.is_track and not s.search_focus
         self._key_bar(
             c,
             [
@@ -507,7 +515,7 @@ class Renderer:
         top = visible_top(s, rows)
         for i, row in enumerate(rows[top : top + VISIBLE_ROWS]):
             self._room_row(c, s, row, LIST_TOP + i * ROW_H, selected=top + i == index)
-        self._scroll_mark(c, top, len(rows))
+        self._scroll_mark(c, top, len(rows), LIST_TOP, VISIBLE_ROWS)
 
     def _room_row(self, c: Canvas, s: AppState, row: RoomRow, y: int, *, selected: bool) -> None:
         room = row.room
@@ -543,15 +551,103 @@ class Renderer:
             state = "Idle"
         c.text(name_x, y + 14, ellipsize(state, sans, ROW_VOLUME_X - name_x), sans, DIM if bright else DIMMER, line_height=13)
 
-    def _scroll_mark(self, c: Canvas, top: int, total: int) -> None:
+    def _scroll_mark(self, c: Canvas, top: int, total: int, list_top: int, visible: int) -> None:
         """A thin bar at the right edge when the list is longer than the screen."""
-        if total <= VISIBLE_ROWS:
+        if total <= visible:
             return
-        track = VISIBLE_ROWS * ROW_H
-        h = max(8, round(track * VISIBLE_ROWS / total))
-        y = LIST_TOP + round((track - h) * top / (total - VISIBLE_ROWS))
-        c.rect(317, LIST_TOP, 1, track, GRID)
+        track = visible * ROW_H
+        h = max(8, round(track * visible / total))
+        y = list_top + round((track - h) * top / (total - visible))
+        c.rect(317, list_top, 1, track, GRID)
         c.rect(316, y, 3, h, DIM)
+
+    # -- Library --------------------------------------------------------------
+
+    def _library(self, c: Canvas, s: AppState, page: ListPage, now: float) -> None:
+        mono, sans = font("mono", 12), font("sans", 12)
+        list_top, visible = LIST_TOP, visible_rows(page)
+        if page.filtered:
+            self._library_header(c, s, page, now)
+            list_top = LIST_TOP + ROW_H
+        top = window(page.selected, page.top, len(page.items), visible)
+        for i, item in enumerate(page.items[top : top + visible]):
+            index = top + i
+            self._library_row(c, s, item, list_top + i * ROW_H, selected=index == page.selected and not s.search_focus)
+        self._scroll_mark(c, top, len(page.items), list_top, visible)
+        if page.items:
+            return
+        y = list_top + 22
+        if page.loading:
+            x = c.text(160 - 40, y, "LOADING", mono, DIM, line_height=15, spacing=1)
+            c.dots(x + 6, y + 7, DIM, self._phase(now))
+        elif page.error:
+            c.text(160, y, page.error, mono, RED, line_height=15, spacing=1, anchor="m")
+        else:
+            empty = {
+                "pinned": "NOTHING PINNED YET · P PINS",
+                "favorites": "NO FAVORITES YET",
+                "recent": "NOTHING PLAYED YET",
+                "search": f"NO RESULTS FOR {s.search_text.upper()}" if s.search_text.strip() else "TYPE TO SEARCH ALL SERVICES",
+            }.get(page.source, "EMPTY")
+            c.text(160, y, ellipsize(empty, sans if page.source == "search" else mono, 296), mono, DIM, line_height=15, spacing=0.5, anchor="m")
+
+    def _library_header(self, c: Canvas, s: AppState, page: ListPage, now: float) -> None:
+        """Search: the text field and the type filter. Favorites: the type filter."""
+        mono, sans = font("mono", 12), font("sans", 12)
+        y = LIST_TOP + 4
+        flt = f"‹ {FILTER_LABELS[page.filter]} ›"
+        flt_w = c.text_width(flt, mono, 1)
+        c.text(312, y, flt, mono, FG, line_height=15, spacing=1, anchor="r")
+        if page.source != "search":
+            c.text(8, y, "SHOW", mono, DIM, line_height=15, spacing=1)
+            return
+        field_w = 304 - flt_w - 12
+        c.icon("search", 11, ORANGE if s.search_focus else DIM, 14, y + 7)
+        text = s.search_text
+        if text:
+            w = c.text_width(text, sans)
+            x0 = 26
+            if w > field_w - 30:
+                c.text_clipped(x0, y, field_w - 26, text, sans, FG, line_height=15, offset=w - (field_w - 30))
+                w = field_w - 30
+            else:
+                c.text(x0, y, text, sans, FG, line_height=15)
+        else:
+            w = 0
+            if not s.search_focus:
+                c.text(26, y, "SEARCH", mono, DIM, line_height=15, spacing=1)
+        c.rect(8, y + 19, field_w, 1, ORANGE if s.search_focus else GRID)
+        if s.search_focus and self._phase(now, period=0.5, steps=2) == 1:
+            c.rect(26 + w + 1, y + 1, 6, 13, ORANGE)
+
+    def _library_row(self, c: Canvas, s: AppState, item: LibItem, y: int, *, selected: bool) -> None:
+        if selected:
+            c.rect(0, y, ROW_RIGHT, ROW_H - 1, SELECTED)
+            c.rect(0, y, 2, ROW_H - 1, FG)
+        sans = font("sans", 12)
+        cover = s.images.get(item.image_url, COVER_PX) if item.image_url else None
+        if cover is not None:
+            c.paste(cover, 6, y + 2)
+        else:
+            icon = item.icon if item.icon and r.has_icon(item.icon, 11) else ("folder" if item.opens else "track")
+            col = ORANGE if item.kind == "action" else DIM
+            if item.icon in ("play", "shuffle"):
+                c.icon(item.icon, 12 if item.icon == "play" else 11, col, 18, y + 13)
+            else:
+                c.icon(icon, 11, col, 18, y + 13)
+        right = 300
+        if item.opens:
+            c.icon("chevron_right", 10, DIM, ROW_CHEVRON_X, y + 13)
+        if any(p["uri"] == item.uri for p in s.pins) and item.uri:
+            c.icon("pin", 11, ORANGE, right - 4, y + 13)
+            right -= 16
+        text_x = 6 + COVER_PX + 8
+        title_col = ORANGE if item.kind == "action" else FG
+        if item.subtitle:
+            c.text(text_x, y + 1, ellipsize(item.title, sans, right - text_x), sans, title_col, line_height=15)
+            c.text(text_x, y + 14, ellipsize(item.subtitle, sans, right - text_x), sans, DIM, line_height=13)
+        else:
+            c.text(text_x, y + 7, ellipsize(item.title, sans, right - text_x), sans, title_col, line_height=15)
 
     # -- Pairing -------------------------------------------------------------
 

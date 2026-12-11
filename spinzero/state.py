@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from PIL import Image
 
+    from .library import ListPage
+
 View = Literal["now", "queue", "sound", "rooms", "library"]
 MAStatus = Literal["starting", "waiting", "connected", "pairing", "offline", "error"]
 APIStatus = Literal["off", "connecting", "login", "connected", "offline", "error"]
@@ -36,6 +38,7 @@ VIEW_TITLES: dict[str, str] = {"rooms": "ROOMS", "library": "LIBRARY", "now": "N
 TOAST_S = 2.0
 IMAGE_RETRY_S = 30
 ART_PX = 120  # covers of other rooms, fetched from Music Assistant's image proxy
+COVER_PX = 24  # Library row covers
 
 
 def view_step(view: str, step: int) -> View:
@@ -124,7 +127,7 @@ class ImageCache:
     task fetches it, then calls :meth:`put`.
     """
 
-    def __init__(self, capacity: int = 24) -> None:
+    def __init__(self, capacity: int = 64) -> None:
         self._images: OrderedDict[tuple[str, int], Image.Image | None] = OrderedDict()
         self.wanted: OrderedDict[tuple[str, int], None] = OrderedDict()
         self._failed: dict[tuple[str, int], float] = {}  # key -> monotonic time of the last failed fetch
@@ -143,7 +146,7 @@ class ImageCache:
             return None
         if key not in self.wanted:
             self.wanted[key] = None
-            while len(self.wanted) > 8:
+            while len(self.wanted) > 12:
                 self.wanted.popitem(last=False)
             self.event.set()
         return None
@@ -251,6 +254,10 @@ class AppState:
     rooms_cursor: str | None = None  # Rooms screen: key of the selected row
     rooms_top: int = 0  # Rooms screen: first row on screen
     rooms_expanded: set[str] = field(default_factory=set)  # Rooms screen: groups shown with their members
+    library_stack: list[ListPage] = field(default_factory=list)  # Library screen: the drill-down, top level first
+    search_text: str = ""
+    search_focus: bool = False  # keys type into the search field
+    pins: list[dict[str, str]] = field(default_factory=list)  # pinned Library items, in pin order
     images: ImageCache = field(default_factory=ImageCache, repr=False)
 
     # device

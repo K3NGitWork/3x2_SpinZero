@@ -75,6 +75,12 @@ def asset(name: str) -> Image.Image:
 
 
 @functools.cache
+def has_icon(icon: str, px: int) -> bool:
+    """Whether assets/icons holds ``icon`` at size ``px``."""
+    return (ASSETS / "icons" / f"{icon}_{px}.png").is_file()
+
+
+@functools.cache
 def tinted(icon: str, px: int, color: Color) -> Image.Image:
     """An icon mask from assets/icons tinted to ``color`` as RGBA."""
     mask = asset(f"icons/{icon}_{px}.png")
