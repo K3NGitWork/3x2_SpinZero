@@ -164,7 +164,7 @@ class SendspinService:
 
         A missing or busy device (USB DAC unplugged, PipeWire not up yet) shows
         an error on screen and is retried every few seconds, or at once on
-        Ctrl+R. Home Assistant control keeps working meanwhile.
+        Ctrl+R. The other screens keep working meanwhile.
         """
         device_arg = None if self._config.audio_device in ("", "default") else self._config.audio_device
         attempt = 0

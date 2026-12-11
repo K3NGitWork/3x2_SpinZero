@@ -3,13 +3,11 @@ from spinzero.keymap import Action, lookup
 
 def test_screen_keys_differ_by_view():
     assert lookup("KEY_5", "now") is Action.PLAY_PAUSE
-    assert lookup("KEY_5", "ha") is Action.ENTITY_RUN
     assert lookup("KEY_Z", "now") is Action.SEEK_BACK
-    assert lookup("KEY_Z", "ha") is Action.PAGE_PREV
 
 
 def test_global_keys():
-    for view in ("now", "ha"):
+    for view in ("now",):
         assert lookup("KEY_7", view) is Action.VOL_DOWN
         assert lookup("KEY_8", view) is Action.VOL_UP
         assert lookup("KEY_3", view) is Action.PREV_SCREEN

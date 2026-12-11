@@ -12,21 +12,16 @@ def test_example_config_parses():
     cfg = parse_config(yaml.safe_load(EXAMPLE_CONFIG.read_text()))
     assert cfg.sendspin.player_name == "SpinZero"
     assert cfg.sendspin.mode == "listen"
-    assert len(cfg.home_assistant.entities) == 4
-    assert not cfg.home_assistant.enabled  # no token in the example
 
 
 def test_empty_config_uses_defaults():
     cfg = parse_config(None)
     assert cfg.ui.volume_step == 5
-    assert not cfg.home_assistant.enabled
 
 
-def test_unknown_icon_names_the_field():
-    raw = {"home_assistant": {"entities": [{"entity_id": "light.a"}, {"entity_id": "light.b", "icon": "nope"}]}}
-    with pytest.raises(ConfigError) as err:
-        parse_config(raw)
-    assert err.value.field == "home_assistant.entities[1].icon"
+def test_old_home_assistant_section_is_ignored():
+    cfg = parse_config({"home_assistant": {"url": "http://ha:8123", "entities": ["light.a"]}})
+    assert not hasattr(cfg, "home_assistant")
 
 
 def test_bad_number_out_of_range():
@@ -48,9 +43,3 @@ def test_yaml_syntax_error_reports_line(tmp_path: Path):
     with pytest.raises(ConfigError) as err:
         load_config(path, create=False)
     assert err.value.message == "YAML SYNTAX ERROR"
-
-
-def test_token_from_environment(monkeypatch):
-    monkeypatch.setenv("SPINZERO_HA_TOKEN", "abc")
-    cfg = parse_config({"home_assistant": {"url": "http://ha:8123"}})
-    assert cfg.home_assistant.enabled

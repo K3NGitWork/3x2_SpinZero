@@ -2,7 +2,7 @@
 
 The config lives at ``~/.config/SpinZero/config.yaml`` (the CardputerZero app
 guideline location). On first run it is created from the bundled example with
-mode 0600, because it holds the Home Assistant token.
+mode 0600, because it can hold the Music Assistant login.
 """
 
 from __future__ import annotations
@@ -18,8 +18,6 @@ from urllib.parse import urlparse
 
 import yaml
 
-from .state import entity_domain
-
 logger = logging.getLogger(__name__)
 
 APP_DIR_NAME = "SpinZero"
@@ -28,8 +26,6 @@ STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "stat
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_DIR_NAME
 EXAMPLE_CONFIG = Path(__file__).parent / "config.example.yaml"
 
-HA_ACTIONS = {"toggle", "turn_on", "turn_off", "press", "run", "media_play_pause"}
-HA_ICONS = {"bulb", "fan", "power", "scene", "script", "button", "tv"}
 
 
 class ConfigError(Exception):
@@ -53,30 +49,6 @@ class SendspinConfig:
 
 
 @dataclass(frozen=True)
-class HAEntityConfig:
-    entity_id: str
-    name: str | None = None
-    action: str | None = None
-    icon: str | None = None
-
-    @property
-    def domain(self) -> str:
-        return entity_domain(self.entity_id)
-
-
-@dataclass(frozen=True)
-class HomeAssistantConfig:
-    url: str = ""
-    token: str = ""
-    verify_ssl: bool = True
-    entities: tuple[HAEntityConfig, ...] = ()
-
-    @property
-    def enabled(self) -> bool:
-        return bool(self.url and self.token)
-
-
-@dataclass(frozen=True)
 class UIConfig:
     fps_active: int = 20
     fps_idle: int = 2
@@ -95,7 +67,6 @@ class LoggingConfig:
 @dataclass(frozen=True)
 class Config:
     sendspin: SendspinConfig = field(default_factory=SendspinConfig)
-    home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     path: Path | None = None
@@ -165,53 +136,6 @@ def _parse_sendspin(d: dict[str, Any]) -> SendspinConfig:
     )
 
 
-def _parse_entities(raw: Any) -> tuple[HAEntityConfig, ...]:
-    if raw is None:
-        return ()
-    if not isinstance(raw, list):
-        raise ConfigError("home_assistant.entities", "MUST BE A LIST")
-    out: list[HAEntityConfig] = []
-    for i, item in enumerate(raw):
-        where = f"home_assistant.entities[{i}]"
-        if isinstance(item, str):
-            item = {"entity_id": item}
-        if not isinstance(item, dict):
-            raise ConfigError(where, "MUST BE AN ENTITY ID OR A SECTION")
-        entity_id = str(item.get("entity_id", "")).strip()
-        if "." not in entity_id:
-            raise ConfigError(f"{where}.entity_id", "LIKE light.kitchen")
-        action = item.get("action")
-        if action is not None and action not in HA_ACTIONS:
-            raise ConfigError(f"{where}.action", "UNKNOWN ACTION")
-        icon = item.get("icon")
-        if icon is not None and icon not in HA_ICONS:
-            raise ConfigError(f"{where}.icon", "UNKNOWN ICON")
-        name = item.get("name")
-        out.append(
-            HAEntityConfig(
-                entity_id=entity_id,
-                name=str(name) if name is not None else None,
-                action=action,
-                icon=icon,
-            )
-        )
-    return tuple(out)
-
-
-def _parse_ha(d: dict[str, Any]) -> HomeAssistantConfig:
-    w = "home_assistant"
-    url = (_str(d, "url", w, "") or "").strip().rstrip("/")
-    token = os.environ.get("SPINZERO_HA_TOKEN") or (_str(d, "token", w, "") or "").strip()
-    if url and urlparse(url).scheme not in ("http", "https"):
-        raise ConfigError(f"{w}.url", "NEEDS http:// OR https://")
-    return HomeAssistantConfig(
-        url=url,
-        token=token,
-        verify_ssl=_bool(d, "verify_ssl", w, True),
-        entities=_parse_entities(d.get("entities")),
-    )
-
-
 def _parse_ui(d: dict[str, Any]) -> UIConfig:
     w = "ui"
     return UIConfig(
@@ -239,9 +163,10 @@ def parse_config(raw: Any, path: Path | None = None) -> Config:
         raw = {}
     if not isinstance(raw, dict):
         raise ConfigError("config.yaml", "MUST BE A YAML MAPPING")
+    if "home_assistant" in raw:
+        logger.warning("Ignoring the home_assistant section: SpinZero 2 has no Home Assistant screen")
     return Config(
         sendspin=_parse_sendspin(_section(raw, "sendspin")),
-        home_assistant=_parse_ha(_section(raw, "home_assistant")),
         ui=_parse_ui(_section(raw, "ui")),
         logging=_parse_logging(_section(raw, "logging")),
         path=path,

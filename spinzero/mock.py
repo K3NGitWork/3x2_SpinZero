@@ -1,4 +1,4 @@
-"""Stand-ins for Music Assistant and Home Assistant (``--mock``).
+"""Stand-in for Music Assistant (``--mock``).
 
 They drive :class:`AppState` exactly like the real clients do, so the whole UI
 can be tried on the device or on a desktop without any server.
@@ -12,7 +12,7 @@ import time
 
 from PIL import Image, ImageDraw
 
-from .state import MOMENTARY_DOMAINS, AppState, HAEntity
+from .state import AppState
 
 logger = logging.getLogger(__name__)
 
@@ -21,21 +21,6 @@ TRACKS = (
     ("Slow Motion", "Hollow Pines", "Paper Rooms", 362_000, ((91, 127, 255), (10, 30, 40))),
     ("Velvet", "Tessa Marlow", "Afterglow", 251_000, ((47, 212, 127), (20, 40, 30))),
 )
-
-ENTITIES = (
-    ("light.living_room", "Living room", "bulb", "toggle", "on", {"brightness": 191}),
-    ("light.kitchen", "Kitchen", "bulb", "toggle", "off", {}),
-    ("light.desk_lamp", "Desk lamp", "bulb", "toggle", "on", {"brightness": 102}),
-    ("fan.bedroom", "Bedroom fan", "fan", "toggle", "off", {}),
-    ("switch.coffee", "Coffee", "power", "toggle", "off", {}),
-    ("media_player.tv", "TV", "tv", "media_play_pause", "unavailable", {}),
-    ("scene.movie_night", "Movie night", "scene", "turn_on", "scening", {}),
-    ("script.good_night", "Good night", "script", "turn_on", "off", {}),
-    ("button.doorbell_test", "Doorbell", "button", "press", "unknown", {}),
-    ("light.hallway", "Hallway", "bulb", "toggle", "off", {}),
-    ("light.porch", "Porch", "bulb", "toggle", "on", {"brightness": 255}),
-)
-
 
 def make_artwork(top: tuple[int, int, int], bottom: tuple[int, int, int], size: int = 128) -> Image.Image:
     """A simple two-tone cover with a ring, so the circle crop is visible."""
@@ -140,43 +125,3 @@ class MockSendspin:
         s = self._state
         pos = max(0, min(s.duration_ms, s.position_ms() + offset_ms))
         s.update(progress_ms=pos, progress_at=time.monotonic())
-
-
-class MockHA:
-    """Eleven demo entities over two pages; toggles answer after 300 ms."""
-
-    def __init__(self, state: AppState) -> None:
-        self._state = state
-        state.update(
-            ha_status="connected",
-            ha_entities=[HAEntity(eid, name, icon, action, st, dict(attrs)) for eid, name, icon, action, st, attrs in ENTITIES],
-        )
-
-    async def run(self) -> None:
-        await asyncio.Event().wait()
-
-    def reconnect_now(self) -> None:
-        pass
-
-    async def activate(self, entity: HAEntity) -> None:
-        if not entity.available:
-            return
-        s = self._state
-        s.ha_pending[entity.entity_id] = time.monotonic()
-        s.touch()
-        await asyncio.sleep(0.3)
-        if entity.domain in ("light", "fan", "switch"):
-            entity.state = "off" if entity.state == "on" else "on"
-            if entity.domain == "light" and entity.state == "on":
-                entity.attributes.setdefault("brightness", 255)
-        elif entity.domain == "script":
-            entity.state = "on"
-            asyncio.get_running_loop().call_later(2, self._script_done, entity)
-        if entity.domain in MOMENTARY_DOMAINS:
-            await asyncio.sleep(2.7)
-        s.ha_pending.pop(entity.entity_id, None)
-        s.touch()
-
-    def _script_done(self, entity: HAEntity) -> None:
-        entity.state = "off"
-        self._state.touch()

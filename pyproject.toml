@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "spinzero"
 dynamic = ["version"]
-description = "Music Assistant player and Home Assistant remote for the M5Stack CardputerZero"
+description = "Music Assistant player and remote for the M5Stack CardputerZero"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12"

@@ -42,7 +42,7 @@ CONFIG="$HOME/.config/SpinZero/config.yaml"
 if [ ! -f "$CONFIG" ]; then
     mkdir -p "$(dirname "$CONFIG")"
     install -m 0600 /usr/share/doc/spinzero/config.example.yaml "$CONFIG"
-    echo "Created $CONFIG. Add your Home Assistant URL and token there."
+    echo "Created $CONFIG. Open SpinZero to log in to Music Assistant, or set the login there."
 fi
 
 echo "Done. SpinZero is in the launcher. Try it without servers: spinzero --mock"

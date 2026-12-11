@@ -55,10 +55,10 @@ Recommends: pipewire-pulse | pulseaudio
 Section: sound
 Priority: optional
 Homepage: https://github.com/K3NGitWork/3x2_SpinZero
-Description: Music Assistant speaker and Home Assistant remote for the CardputerZero
+Description: Music Assistant speaker and remote for the CardputerZero
  SpinZero turns the M5Stack CardputerZero into a Sendspin player for Music
  Assistant (synced multi-room audio, track info, artwork, controls) and a
- small Home Assistant remote.
+ pocket remote for every room: library, search, queue, rooms and sound.
 CONTROL
 
 install -m 0755 packaging/postinst "$STAGE/DEBIAN/postinst"

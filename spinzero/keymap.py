@@ -31,13 +31,6 @@ class Action(Enum):
     REPEAT = "repeat"
     SEEK_BACK = "seek_back"
     SEEK_FWD = "seek_fwd"
-    ENTITY_PREV = "entity_prev"
-    ENTITY_NEXT = "entity_next"
-    ENTITY_UP = "entity_up"
-    ENTITY_DOWN = "entity_down"
-    ENTITY_RUN = "entity_run"
-    PAGE_PREV = "page_prev"
-    PAGE_NEXT = "page_next"
     HELP = "help"
     BACK = "back"  # Esc short press
     RECONNECT = "reconnect"
@@ -85,37 +78,18 @@ NOW_PLAYING: dict[str, Action] = {
     "KEY_X": Action.VOL_DOWN,
 }
 
-HOME_ASSISTANT: dict[str, Action] = {
-    "KEY_4": Action.ENTITY_PREV,
-    "KEY_5": Action.ENTITY_RUN,
-    "KEY_6": Action.ENTITY_NEXT,
-    "KEY_ENTER": Action.ENTITY_RUN,
-    "KEY_LEFT": Action.PAGE_PREV,
-    "KEY_Z": Action.PAGE_PREV,
-    "KEY_RIGHT": Action.PAGE_NEXT,
-    "KEY_C": Action.PAGE_NEXT,
-    "KEY_UP": Action.ENTITY_UP,
-    "KEY_F": Action.ENTITY_UP,
-    "KEY_DOWN": Action.ENTITY_DOWN,
-    "KEY_X": Action.ENTITY_DOWN,
-}
-
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {
     Action.VOL_DOWN,
     Action.VOL_UP,
     Action.SEEK_BACK,
     Action.SEEK_FWD,
-    Action.ENTITY_PREV,
-    Action.ENTITY_NEXT,
-    Action.ENTITY_UP,
-    Action.ENTITY_DOWN,
 }
 
 
 def lookup(key: str, view: str, *, ctrl: bool = False) -> Action | None:
-    """Action for ``key`` on ``view`` ("now" or "ha"), or None."""
+    """Action for ``key`` on ``view``, or None."""
     if ctrl:
         return Action.RECONNECT if key == "KEY_R" else None
-    screen = NOW_PLAYING if view == "now" else HOME_ASSISTANT
+    screen = NOW_PLAYING
     return screen.get(key) or GLOBAL.get(key)

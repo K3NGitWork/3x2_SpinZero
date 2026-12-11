@@ -17,7 +17,7 @@ from PIL import Image
 
 from . import render as r
 from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, Canvas, ellipsize, font
-from .state import HA_COLUMNS, HA_PAGE_SIZE, MOMENTARY_DOMAINS, AppState, HAEntity, format_time
+from .state import AppState, format_time
 
 logger = logging.getLogger(__name__)
 
@@ -56,9 +56,8 @@ class _Anim:
 class Renderer:
     """Draws frames. Keeps small animation state (tonearm, marquee)."""
 
-    def __init__(self, ha_enabled: bool = True, seek_step_s: int = 10) -> None:
+    def __init__(self, seek_step_s: int = 10) -> None:
         self._anim = _Anim()
-        self.ha_enabled = ha_enabled
         self._seek_step_s = seek_step_s
         self._art_cache: tuple[int, Image.Image | None] = (-1, None)
         # Fast path while playing: the frame minus the turntable is reused until
@@ -78,8 +77,6 @@ class Renderer:
             self._help(c, s, wall)
         elif s.ma_status == "pairing" and s.pairing_code:
             self._pairing(c, s, wall, now)
-        elif s.view == "ha":
-            self._home_assistant(c, s, wall, now)
         elif s.has_track:
             return self._now_playing_frame(s, wall, now)
         else:
@@ -109,7 +106,7 @@ class Renderer:
             return None  # marquee
         if s.ma_status in ("offline", "waiting") or s.wifi is False:
             return None  # RECONNECTING dots
-        return (s.version, s.position_ms(now) // 1000, wall.tm_hour, wall.tm_min, self.ha_enabled)
+        return (s.version, s.position_ms(now) // 1000, wall.tm_hour, wall.tm_min)
 
     def render_config_error(self, field_name: str, message: str, wall: time.struct_time | None = None) -> Image.Image:
         wall = time.localtime() if wall is None else wall
@@ -175,13 +172,6 @@ class Renderer:
             x -= 12
             c.icon("wifi" if s.wifi else "wifi_off", 12, DIM if s.wifi else RED, x + 6, 8)
             x -= 6
-        if s.ha_status != "disabled":
-            x -= 11
-            if s.ha_status == "auth_failed":
-                c.icon("ha_error", 11, RED, x + 5.5, 8)
-            else:
-                c.icon("ha", 11, DIM if s.ha_status == "connected" else RED, x + 5.5, 8)
-            x -= 6
         x -= 11
         ma = {
             "connected": ("ma", DIM),
@@ -222,7 +212,7 @@ class Renderer:
             x = c.text(x, KEY_BAR_TOP + 10, d, mono, DIM, line_height=15, spacing=1) + 20
 
     def _tabs(self) -> tuple[str, str]:
-        return ("HA", "HA") if self.ha_enabled else ("NOW", "NOW")
+        return ("NOW", "NOW")
 
     # -- Now Playing --------------------------------------------------------
 
@@ -420,109 +410,20 @@ class Renderer:
         c.text(160, 119, ellipsize(s.player_name, font("sans", 12), 280), font("sans", 12), DIM, line_height=15, anchor="m")
         self._footer_hints(c, [("ESC", FG, "CANCEL"), ("FN+H", FG, "HELP")])
 
-    # -- Home Assistant ------------------------------------------------------
-
-    def _home_assistant(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
-        label = "HOME" if s.ha_pages == 1 else f"HOME {s.ha_page + 1}/{s.ha_pages}"
-        self._status_bar(c, s, label, 1, wall)
-        if s.ha_status in ("disabled", "auth_failed") or not s.ha_entities:
-            self._ha_message(c, s)
-            return
-        mono = font("mono", 12)
-        start = s.ha_page * HA_PAGE_SIZE
-        entities = s.ha_entities[start : start + HA_PAGE_SIZE]
-        cell_w, cell_h, gap = 100, 36, 2
-        for i, entity in enumerate(entities):
-            col, row = i % HA_COLUMNS, i // HA_COLUMNS
-            x, y = 8 + col * (cell_w + gap), 22 + row * (cell_h + gap)
-            self._ha_cell(c, entity, x, y, cell_w, cell_h, selected=(start + i == s.ha_selected), s=s, now=now, mono=mono)
-        offline = s.ha_status != "connected"
-        self._key_bar(
-            c,
-            [
-                KeySlot("arrow_left", BLUE),
-                KeySlot("power", GRID if offline else ORANGE, ring=True),
-                KeySlot("arrow_right", FG),
-                KeySlot("vol_down", GREEN),
-                KeySlot("vol_up", GREEN),
-            ],
-            ("NOW", "NOW"),
-        )
-
-    def _ha_cell(self, c: Canvas, e: HAEntity, x: int, y: int, w: int, h: int, *, selected: bool, s: AppState, now: float, mono) -> None:  # noqa: ANN001, PLR0913
-        pending = e.entity_id in s.ha_pending
-        if selected:
-            for bx, by, sx, sy in ((x, y, 1, 1), (x + w - 1, y, -1, 1), (x, y + h - 1, 1, -1), (x + w - 1, y + h - 1, -1, -1)):
-                c.rect(min(bx, bx + sx * 5), by if sy > 0 else by - 1, 6, 2, ORANGE)
-                c.rect(bx if sx > 0 else bx - 1, min(by, by + sy * 5), 2, 6, ORANGE)
-        connected = s.ha_status == "connected"
-        if pending:
-            name_col = state_col = ORANGE
-            icon_col = ORANGE
-        elif e.lit and connected:
-            name_col, state_col, icon_col = FG, FG, FG
-        else:
-            name_col, state_col, icon_col = DIM, DIM, r.OFF_ICON
-        if e.lit and e.domain in MOMENTARY_DOMAINS and not pending:
-            state_col = DIM
-        top = y + (h - 30) // 2
-        c.icon(e.icon, 14, icon_col, x + 6 + 7, top + 7.5)
-        name = ellipsize(e.name.upper(), mono, w - 12 - 19)
-        c.text(x + 6 + 19, top, name, mono, name_col, line_height=15)
-        if pending:
-            right = c.text(x + 6 + 19, top + 15, "SENT", mono, ORANGE, line_height=15)
-            c.dots(right + 5, top + 22, ORANGE, self._phase(now))
-        else:
-            label = e.label if connected else "—"
-            indent = 0 if label == "UNAVAILABLE" else 19
-            c.text(x + 6 + indent, top + 15, ellipsize(label, mono, w - 12 - indent), mono, state_col, line_height=15)
-
-    def _ha_message(self, c: Canvas, s: AppState) -> None:
-        mono, mono16 = font("mono", 12), font("mono", 16)
-        x = 92
-        c.paste(r.asset("error_token.png"), 14, 46)
-        c.text(x, 28, "HOME ASSISTANT", mono, DIM, line_height=15, spacing=1)
-        if s.ha_status == "auth_failed":
-            c.text(x, 45, "TOKEN REJECTED", mono16, RED, line_height=20, spacing=1)
-            c.text(x, 73, "PUT A NEW TOKEN IN", mono, DIM, line_height=15)
-        elif s.ha_status == "disabled":
-            c.text(x, 45, "NOT SET UP", mono16, ORANGE, line_height=20, spacing=1)
-            c.text(x, 73, "ADD url AND token IN", mono, DIM, line_height=15)
-        else:
-            c.text(x, 45, "NO ENTITIES", mono16, ORANGE, line_height=20, spacing=1)
-            c.text(x, 73, "ADD entities IN", mono, DIM, line_height=15)
-        c.text(x, 88, CONFIG_PATH_TEXT, mono, FG, line_height=15)
-        c.text(x, 111, "MUSIC KEEPS PLAYING", mono, DIM, line_height=15)
-        self._edge_tabs(c, "NOW", "NOW")
-        self._footer_hints(c, [("ESC", FG, "NOW PLAYING"), ("7/8", GREEN, "VOL")], left=30, width=260)
-
     # -- Help ----------------------------------------------------------------
 
     def _help(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
-        on_ha = s.view == "ha"
-        self._status_simple(c, "HELP · HOME" if on_ha else "HELP · NOW PLAYING", wall, icons=False)
-        if on_ha:
-            left = [
-                ("3 / 9", DIM, "SCREENS"), ("TAB", FG, "NEXT SCREEN"), ("4 / 6", BLUE, "PREV/NEXT"),
-                ("5", ORANGE, "RUN"), ("7 / 8", GREEN, "VOLUME"), ("F / X", FG, "UP/DOWN"),
-                ("Z / C", FG, "PAGE"), ("ENTER", FG, "RUN"),
-            ]
-            right = [
-                ("M", FG, "MUTE"), ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"),
-                ("CTRL+R", FG, "RECONNECT"), ("FN+S/D", FG, "VOLUME"), ("ESC", FG, "NOW PLAYING"),
-                ("HOLD ESC", FG, "LAUNCHER"), ("FN+H", ORANGE, "CLOSE"),
-            ]
-        else:
-            left = [
-                ("3 / 9", DIM, "SCREENS"), ("TAB", FG, "NEXT SCREEN"), ("4 / 6", BLUE, "PREV/NEXT"),
-                ("5", ORANGE, "PLAY/PAUSE"), ("7 / 8", GREEN, "VOLUME"), ("M", FG, "MUTE"),
-                ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"), ("S", FG, "SHUFFLE"),
-            ]
-            right = [
-                ("R", FG, "REPEAT"), ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"),
-                ("FN+A", FG, "MUTE"), ("FN+S/D", FG, "VOLUME"), ("ESC", FG, "QUIT"),
-                ("HOLD ESC", FG, "LAUNCHER"), ("FN+H", ORANGE, "CLOSE"),
-            ]
+        self._status_simple(c, "HELP · NOW PLAYING", wall, icons=False)
+        left = [
+            ("3 / 9", DIM, "SCREENS"), ("TAB", FG, "NEXT SCREEN"), ("4 / 6", BLUE, "PREV/NEXT"),
+            ("5", ORANGE, "PLAY/PAUSE"), ("7 / 8", GREEN, "VOLUME"), ("M", FG, "MUTE"),
+            ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"), ("S", FG, "SHUFFLE"),
+        ]
+        right = [
+            ("R", FG, "REPEAT"), ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"),
+            ("FN+A", FG, "MUTE"), ("FN+S/D", FG, "VOLUME"), ("ESC", FG, "QUIT"),
+            ("HOLD ESC", FG, "LAUNCHER"), ("FN+H", ORANGE, "CLOSE"),
+        ]
         mono = font("mono", 12)
         for col, rows in enumerate((left, right)):
             x = 8 + col * (146 + 12)

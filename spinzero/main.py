@@ -21,7 +21,7 @@ from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .display import Display, FramebufferDisplay, ImageDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import REPEATABLE, Action, lookup
-from .state import HA_COLUMNS, HA_PAGE_SIZE, VIEWS, AppState
+from .state import VIEWS, AppState
 from .ui import UI, Renderer
 
 logger = logging.getLogger("spinzero")
@@ -38,9 +38,9 @@ SHUTDOWN_BUDGET_S = 2.0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="spinzero", description="Music Assistant player and Home Assistant remote for the CardputerZero.")
+    p = argparse.ArgumentParser(prog="spinzero", description="Music Assistant player and remote for the CardputerZero.")
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="config file (default: %(default)s)")
-    p.add_argument("--mock", action="store_true", help="demo data instead of Music Assistant and Home Assistant")
+    p.add_argument("--mock", action="store_true", help="demo data instead of Music Assistant")
     p.add_argument("--windowed", action="store_true", help="draw in a desktop window (needs pygame)")
     p.add_argument("--screenshot", type=Path, metavar="DIR", help="render every screen as PNG into DIR and exit (uses mock data)")
     p.add_argument("--fb", default="/dev/fb0", help="framebuffer device (default: %(default)s)")
@@ -84,14 +84,12 @@ class App:
         self.display = display
         self.state = AppState()
         self.mock = mock
-        self.renderer = Renderer(ha_enabled=mock or config.home_assistant.enabled, seek_step_s=config.ui.seek_step_s)
+        self.renderer = Renderer(seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
         self.ma: Any = None
-        self.ha: Any = None
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
         self._crashes: deque[float] = deque()
-        self.ha_enabled = mock or config.home_assistant.enabled
         self._last_input = time.monotonic()
 
     # -- lifecycle -------------------------------------------------------
@@ -105,21 +103,17 @@ class App:
         if self.mock:
             importlib.import_module("spinzero.mock")
         else:
-            importlib.import_module("spinzero.ha_client")
             importlib.import_module("spinzero.sendspin_client")
 
     def _make_services(self) -> None:
         if self.mock:
-            from .mock import MockHA, MockSendspin
+            from .mock import MockSendspin
 
             self.ma = MockSendspin(self.state)
-            self.ha = MockHA(self.state)
             return
-        from .ha_client import HAClient
         from .sendspin_client import SendspinService
 
         self.ma = SendspinService(self.config.sendspin, self.state)
-        self.ha = HAClient(self.config.home_assistant, self.state)
 
     def stop(self) -> None:
         self._stop.set()
@@ -141,7 +135,6 @@ class App:
         specs += [("input", name, factory) for name, factory in extra or []]
         specs += [
             ("ui", "ui", self.ui.run),
-            ("ha", "home-assistant", self.ha.run),
             ("music", "music", self.ma.run),
         ]
         for group, name, factory in specs:
@@ -174,14 +167,14 @@ class App:
             logger.info("Restarting task %s", name)
 
     async def shutdown(self) -> None:
-        """Teardown in order, within SHUTDOWN_BUDGET_S: input, UI, Home Assistant, Sendspin, screen.
+        """Teardown in order, within SHUTDOWN_BUDGET_S: input, UI, Sendspin, screen.
 
         Sendspin says goodbye and closes the audio stream before its task is
         cancelled, then the panel is blanked and the backlight restored.
         """
         logger.info("Shutting down")
         deadline = time.monotonic() + SHUTDOWN_BUDGET_S
-        for group in ("input", "ui", "ha", "music"):
+        for group in ("input", "ui", "music"):
             if group == "music":
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(self.ma.shutdown(), max(0.1, deadline - time.monotonic() - 0.2))
@@ -225,7 +218,7 @@ class App:
         self.on_key(KeyEvent(key, ctrl=ctrl))
 
     async def dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
-        s, ma, ha = self.state, self.ma, self.ha
+        s, ma = self.state, self.ma
         ui = self.config.ui
         try:
             if s.help_open and action not in (Action.HELP, Action.BACK, Action.VOL_UP, Action.VOL_DOWN, Action.MUTE):
@@ -243,9 +236,8 @@ class App:
                     else:
                         self.stop()
                 case Action.PREV_SCREEN | Action.NEXT_SCREEN:
-                    if self.ha_enabled:
-                        step = 1 if action is Action.NEXT_SCREEN else -1
-                        s.update(view=VIEWS[(VIEWS.index(s.view) + step) % len(VIEWS)])
+                    step = 1 if action is Action.NEXT_SCREEN else -1
+                    s.update(view=VIEWS[(VIEWS.index(s.view) + step) % len(VIEWS)])
                 case Action.PLAY_PAUSE:
                     await ma.play_pause()
                 case Action.NEXT_TRACK:
@@ -268,47 +260,8 @@ class App:
                     await ma.seek_relative(ui.seek_step_s * 1000)
                 case Action.RECONNECT:
                     ma.reconnect_now()
-                    ha.reconnect_now()
-                case Action.ENTITY_RUN:
-                    entity = s.selected_entity()
-                    if entity is not None:
-                        await ha.activate(entity)
-                case Action.ENTITY_PREV | Action.ENTITY_NEXT | Action.ENTITY_UP | Action.ENTITY_DOWN:
-                    self._move_selection(action)
-                case Action.PAGE_PREV | Action.PAGE_NEXT:
-                    self._change_page(1 if action is Action.PAGE_NEXT else -1)
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
-
-    def _move_selection(self, action: Action) -> None:
-        s = self.state
-        n = len(s.ha_entities)
-        if n == 0:
-            return
-        i = s.ha_selected
-        if action is Action.ENTITY_NEXT:
-            i = (i + 1) % n
-        elif action is Action.ENTITY_PREV:
-            i = (i - 1) % n
-        else:
-            # up/down move a row within the 3x3 page
-            page_start = s.ha_page * HA_PAGE_SIZE
-            page_len = min(HA_PAGE_SIZE, n - page_start)
-            local = i - page_start
-            local = local + HA_COLUMNS if action is Action.ENTITY_DOWN else local - HA_COLUMNS
-            if not 0 <= local < page_len:
-                return
-            i = page_start + local
-        s.update(ha_selected=i)
-
-    def _change_page(self, step: int) -> None:
-        s = self.state
-        pages = s.ha_pages
-        if pages <= 1:
-            return
-        page = (s.ha_page + step) % pages
-        local = s.ha_selected % HA_PAGE_SIZE
-        s.update(ha_selected=min(page * HA_PAGE_SIZE + local, len(s.ha_entities) - 1))
 
 
 # ---------------------------------------------------------------------------
@@ -344,16 +297,16 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
 
 async def render_screenshots(out_dir: Path) -> list[Path]:
     """Render every screen with mock data into ``out_dir``."""
-    from .mock import MockHA, MockSendspin
+    from .mock import MockSendspin
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    renderer = Renderer(ha_enabled=True)
+    renderer = Renderer()
     wall = time.strptime("2026-12-09 21:42", "%Y-%m-%d %H:%M")
     written: list[Path] = []
 
     def base() -> AppState:
         s = AppState()
-        s.update(wifi=True, battery_pct=72, headphones=True, ha_status="connected")
+        s.update(wifi=True, battery_pct=72, headphones=True)
         return s
 
     def shot(name: str, s: AppState, now: float | None = None) -> None:
@@ -392,34 +345,15 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     shot("06_reconnecting", s)
 
     s = base()
-    MockHA(s)
-    s.update(view="ha", ha_selected=2)
-    s.ha_pending["light.kitchen"] = time.monotonic()
-    shot("07_home_assistant", s)
-
-    s = base()
-    MockHA(s)
-    s.update(view="ha", ha_selected=9)
-    shot("08_home_assistant_p2", s)
-
-    s = base()
-    s.update(view="ha", ha_status="auth_failed")
-    shot("09_ha_token_rejected", s)
-
-    s = base()
     MockSendspin(s).load_static(0)
     s.update(help_open=True)
     shot("10_help_now", s)
 
     s = base()
-    s.update(help_open=True, view="ha")
-    shot("11_help_ha", s)
-
-    s = base()
     s.update(ma_status="offline")
     shot("13_offline", s)
 
-    img = renderer.render_config_error("home_assistant.entities[2].icon", "UNKNOWN ICON", wall=wall)
+    img = renderer.render_config_error("sendspin.listen_port", "MUST BE 1 TO 65535", wall=wall)
     path = out_dir / "12_config_error.png"
     img.save(path)
     written.append(path)

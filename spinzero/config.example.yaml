@@ -16,28 +16,6 @@ sendspin:
   output_delay_ms: 0
   initial_volume: 60
 
-home_assistant:
-  # Leave url or token empty to turn the Home Assistant screen off.
-  url: "http://homeassistant.local:8123"
-  # Long-lived access token: Home Assistant > your profile > Security > Long-lived access tokens.
-  # You can also set the SPINZERO_HA_TOKEN environment variable instead.
-  token: ""
-  verify_ssl: true
-  # Shown 9 per page in this order. Keys 4/6 move, 5 runs, Z/C change page.
-  # action (optional): toggle | turn_on | turn_off | press | run | media_play_pause
-  #   default by domain: light/switch/fan/input_boolean/cover -> toggle, scene/script -> run,
-  #   button/input_button -> press, media_player -> media_play_pause
-  # icon (optional): bulb | fan | power | scene | script | button | tv
-  entities:
-    - entity_id: light.living_room
-      name: "Ceiling"
-    - entity_id: light.desk_lamp
-      name: "Desk lamp"
-    - entity_id: scene.movie_time
-      name: "Movie"
-    - entity_id: script.goodnight
-      name: "Bedtime"
-
 ui:
   fps_active: 20      # while something animates (marquee, tonearm, progress)
   fps_idle: 2         # when nothing changes

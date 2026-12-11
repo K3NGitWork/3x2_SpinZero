@@ -16,84 +16,12 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from PIL import Image
 
-View = Literal["now", "ha"]
+View = Literal["now"]
 MAStatus = Literal["starting", "waiting", "connected", "pairing", "offline", "error"]
-HAStatus = Literal["disabled", "connecting", "connected", "auth_failed", "offline"]
 Playback = Literal["playing", "paused", "stopped"]
 Repeat = Literal["off", "one", "all"]
 
-VIEWS: tuple[View, ...] = ("now", "ha")
-HA_COLUMNS = 3
-HA_PAGE_SIZE = HA_COLUMNS * 3
-
-# Domains whose entities have no on/off state: running them is a one-shot action.
-MOMENTARY_DOMAINS = frozenset({"scene", "script", "button", "input_button"})
-
-
-def entity_domain(entity_id: str) -> str:
-    """``light.kitchen`` -> ``light``."""
-    return entity_id.split(".", 1)[0]
-
-
-def entity_slug(entity_id: str) -> str:
-    """``light.kitchen_main`` -> ``kitchen main`` (fallback display name)."""
-    return entity_id.split(".", 1)[-1].replace("_", " ")
-
-
-@dataclass
-class HAEntity:
-    """One configured Home Assistant entity, as the UI shows it."""
-
-    entity_id: str
-    name: str
-    icon: str
-    action: str
-    state: str = "unknown"
-    attributes: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def domain(self) -> str:
-        return entity_domain(self.entity_id)
-
-    @property
-    def available(self) -> bool:
-        return self.state not in ("unavailable", "unknown")
-
-    @property
-    def is_on(self) -> bool:
-        return self.state in ("on", "open", "playing", "home", "unlocked")
-
-    @property
-    def label(self) -> str:
-        """Short status text for the grid cell."""
-        if not self.available:
-            return "UNAVAILABLE"
-        domain = self.domain
-        if domain == "scene":
-            return "SCENE"
-        if domain == "script":
-            return "RUNNING" if self.state == "on" else "SCRIPT"
-        if domain in ("button", "input_button"):
-            return "BUTTON"
-        if domain == "light" and self.state == "on":
-            brightness = self.attributes.get("brightness")
-            if isinstance(brightness, (int, float)):
-                return f"ON · {round(brightness / 255 * 100)}%"
-        if domain == "fan" and self.state == "on":
-            pct = self.attributes.get("percentage")
-            if isinstance(pct, (int, float)) and pct:
-                return f"ON · {round(pct)}%"
-        return self.state.replace("_", " ").upper()
-
-    @property
-    def lit(self) -> bool:
-        """Whether the cell draws bright (active) or dim."""
-        if not self.available:
-            return False
-        if self.domain in MOMENTARY_DOMAINS:
-            return True
-        return self.is_on
-
+VIEWS: tuple[View, ...] = ("now",)
 
 @dataclass
 class AppState:
@@ -124,12 +52,6 @@ class AppState:
     group_name: str | None = None
     last_track: str | None = None  # "Title · Artist" of the last track, for the idle screen
     has_controller_state: bool = False
-
-    # Home Assistant
-    ha_status: HAStatus = "disabled"
-    ha_entities: list[HAEntity] = field(default_factory=list)
-    ha_selected: int = 0
-    ha_pending: dict[str, float] = field(default_factory=dict)  # entity_id -> monotonic send time
 
     # device
     wifi: bool | None = None  # None = unknown, False = no network link
@@ -190,20 +112,6 @@ class AppState:
     @property
     def has_track(self) -> bool:
         return bool(self.title)
-
-    @property
-    def ha_pages(self) -> int:
-        return max(1, -(-len(self.ha_entities) // HA_PAGE_SIZE))
-
-    @property
-    def ha_page(self) -> int:
-        return self.ha_selected // HA_PAGE_SIZE
-
-    def selected_entity(self) -> HAEntity | None:
-        if 0 <= self.ha_selected < len(self.ha_entities):
-            return self.ha_entities[self.ha_selected]
-        return None
-
 
 def format_time(ms: int) -> str:
     """1:42, or 1:02:03 past an hour."""

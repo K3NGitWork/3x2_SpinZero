@@ -26,8 +26,6 @@ OUT = Path(__file__).resolve().parent.parent / "spinzero" / "assets"
 ICONS: dict[str, str] = {
     "ma": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
     "ma_dashed": '<circle cx="12" cy="12" r="9" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="2.5"/>',
-    "ha": '<path d="M3 11l9-7 9 7M5 10v10h14V10"/>',
-    "ha_error": '<path d="M3 11l9-7 9 7M5 10v10h14V10M3 3l18 18"/>',
     "wifi": '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5v.5"/>',
     "wifi_off": '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M3 3l18 18"/>',
     "headphones": '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1"/>'
@@ -46,25 +44,17 @@ ICONS: dict[str, str] = {
     "arrow_left": '<path d="M20 12H5M11 6l-6 6 6 6"/>',
     "arrow_right": '<path d="M4 12h15M13 6l6 6-6 6"/>',
     "power": '<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',
-    "bulb": '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
-    "fan": '<circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7 2 0 2 3 0 5M14 12c4 0 7 1 7 4 0 2-3 2-5 0'
-    'M12 14c0 4-1 7-4 7-2 0-2-3 0-5M10 12c-4 0-7-1-7-4 0-2 3-2 5 0"/>',
-    "scene": '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
-    "script": '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
-    "button": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
-    "tv": '<rect x="3" y="5" width="18" height="12" rx="1"/><path d="M8 21h8"/>',
     "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 }
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "ha", "ha_error", "headphones", "shuffle", "repeat")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "headphones", "shuffle", "repeat")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
     *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right")],
     *[(n, 20, 2.4) for n in ("prev", "next", "vol_down", "vol_up", "vol_mute", "arrow_left", "arrow_right")],
-    *[(n, 14, 1.714) for n in ("bulb", "fan", "power", "scene", "script", "button", "tv")],
 ]
 
 TURNTABLE = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
@@ -154,8 +144,8 @@ def main() -> int:
         angle = ARM_PARKED_DEG + (ARM_PLAYING_DEG - ARM_PARKED_DEG) * eased
         render(ARM.format(angle=angle)).save(OUT / f"arm_{i:02d}.png", optimize=True)
     art_mask().save(OUT / "art_mask.png", optimize=True)
-    render(ERROR_CONFIG).save(OUT / "error_config.png", optimize=True)
     render(ERROR_TOKEN).save(OUT / "error_token.png", optimize=True)
+    render(ERROR_CONFIG).save(OUT / "error_config.png", optimize=True)
     render(APP_ICON.format(size=256)).convert("RGB").save(OUT / "icon_256.png", optimize=True)
     # APPLaunch icon: 100x100 RGBA with a transparent background, like the stock apps
     launcher = APP_ICON.replace('<rect width="256" height="256" fill="#0E0E0E"/>', "")

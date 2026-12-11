@@ -41,15 +41,6 @@ def test_mock_session():
         _press(app, "KEY_6")
         await asyncio.sleep(0.05)
         assert s.title == "Slow Motion"
-        _press(app, "KEY_9")
-        await asyncio.sleep(0.05)
-        assert s.view == "ha"
-        _press(app, "KEY_6", "KEY_X", "KEY_C")
-        await asyncio.sleep(0.05)
-        assert s.ha_selected == 9 + 1  # next, down a row (4), next page keeps column -> clamps to last
-        _press(app, "KEY_ESC")
-        await asyncio.sleep(0.05)
-        assert s.view == "now"
 
     app, display = asyncio.run(_run(script))
     assert display.frame is not None and display.frame.size == (320, 170)
@@ -66,7 +57,7 @@ def test_esc_on_now_playing_quits():
 
 def test_screenshots(tmp_path: Path):
     paths = asyncio.run(render_screenshots(tmp_path))
-    assert len(paths) == 13
+    assert len(paths) == 9
     assert all(p.stat().st_size > 1000 for p in paths)
 
 
