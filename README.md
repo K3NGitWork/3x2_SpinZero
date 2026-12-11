@@ -10,7 +10,7 @@ SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assis
 
 The keys under the screen match the icons drawn above them.
 
-Five screens sit in a carousel: Rooms, Library, Now Playing, Queue, Sound. 3 and 9 (or Tab) move between them and wrap around, Fn+1 to Fn+5 jump straight to one, and "/" opens the Library for search. The Rooms, Library, Queue and Sound screens are being built; for now they show their frame. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player once Rooms lands.
+Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to one in that order, and "/" opens the Library for search. The Rooms, Library, Queue and Sound screens are being built; for now they show their frame. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player once Rooms lands.
 
 | Key | Now Playing |
 | --- | --- |

@@ -28,12 +28,15 @@ def _connected_state(active: str | None) -> AppState:
 
 def test_carousel_wraps_both_ways():
     assert view_step("now", -1) == "library" and view_step("now", 1) == "queue"
-    assert view_step("sound", 1) == "rooms" and view_step("rooms", -1) == "sound"
+    assert view_step("queue", 1) == "sound" and view_step("sound", 1) == "rooms"
+    assert view_step("library", 1) == "now" and view_step("rooms", -1) == "sound"
 
 
 def test_screen_keys():
-    assert lookup("KEY_F1", "now") is Action.GO_ROOMS
-    assert lookup("KEY_F5", "queue") is Action.GO_SOUND
+    assert lookup("KEY_F1", "queue") is Action.GO_NOW
+    assert lookup("KEY_F3", "now") is Action.GO_SOUND
+    assert lookup("KEY_F4", "now") is Action.GO_ROOMS
+    assert lookup("KEY_F5", "queue") is Action.GO_LIBRARY
     assert lookup("KEY_SLASH", "rooms") is Action.SEARCH
     assert lookup("KEY_4", "now") is Action.PREV_TRACK
     assert lookup("KEY_4", "library") is Action.SELECT_UP

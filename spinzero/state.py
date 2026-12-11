@@ -23,14 +23,14 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from PIL import Image
 
-View = Literal["rooms", "library", "now", "queue", "sound"]
+View = Literal["now", "queue", "sound", "rooms", "library"]
 MAStatus = Literal["starting", "waiting", "connected", "pairing", "offline", "error"]
 APIStatus = Literal["off", "connecting", "login", "connected", "offline", "error"]
 Playback = Literal["playing", "paused", "stopped"]
 Repeat = Literal["off", "one", "all"]
 
-# Carousel order: pick where, pick what, watch it, adjust the queue, adjust the sound.
-VIEWS: tuple[View, ...] = ("rooms", "library", "now", "queue", "sound")
+# Carousel order (wraps): Now Playing is the start screen; Library sits left of it, Queue right.
+VIEWS: tuple[View, ...] = ("now", "queue", "sound", "rooms", "library")
 TAB_LABELS: dict[str, str] = {"rooms": "RMS", "library": "LIB", "now": "NOW", "queue": "QUE", "sound": "SND"}
 VIEW_TITLES: dict[str, str] = {"rooms": "ROOMS", "library": "LIBRARY", "now": "NOW PLAYING", "queue": "QUEUE", "sound": "SOUND"}
 TOAST_S = 2.0
