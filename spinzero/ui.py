@@ -15,11 +15,11 @@ from dataclasses import dataclass, field
 from PIL import Image
 
 from . import render as r
-from .keymap import hold_action
-from .library import FILTER_LABELS, LibItem, ListPage, breadcrumb, is_pinned, root_page, visible_rows, window
-from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, SELECTED, TOAST_BG, WARM, Canvas, ellipsize, font
+from .library import FILTER_LABELS, FILTERS, LIST_H, LibItem, ListPage, crumb, fit_top, is_pinned, list_height, root_page
+from .pins import MAX_PINS
+from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, RING, SELECTED, WARM, Canvas, Color, ellipsize, font
 from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
-from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, AppState, NowPlaying, format_time, view_step
+from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, format_time, view_step
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +35,18 @@ MARQUEE_SPEED = 30.0  # px/s
 MARQUEE_PAUSE_S = 2.0
 TITLE_X, TITLE_W = 120, 192
 CONFIG_PATH_TEXT = "~/.config/SpinZero/config.yaml"
-ROOM_MAX_W = 78  # about 10 characters of the active room in the status bar
-TOAST_Y = 112
-LIST_TOP, ROW_H = 20, 28  # list screens: 4 rows of 28 px
-ROW_RIGHT = 316  # row background width (the scroll mark sits right of it)
-ROW_ICON_X, ROW_TEXT_X = 14, 26  # icon centre and text start in a row
-ROW_VOLUME_X, ROW_CHEVRON_X = 300, 307  # right edge of a row's volume, centre of its group chevron
+ROOM_MAX_W, ROOM_MIN_W = 62, 30  # the active room's name in the status bar gives way to the title
+LABEL_X = 41  # after the five carousel dots
+TOAST_X, TOAST_Y, TOAST_W, TOAST_H = 8, 110, 304, 22
+CRUMB_MAX_W = 92  # the current level in the breadcrumb
+LIST_TOP, ROW_H = 20, 28  # list screens: 4 rows of 28 px and a peek of the next
+FILTERED_LIST_TOP = 36  # below the filter strip (Favorites, Search)
+ROW_X, ROW_W = 8, 300  # a row; the selection brackets sit on its corners
+CELL_PX = 24  # cover or boxed type icon at the start of a row
+ROW_TEXT_X = ROW_X + 6 + CELL_PX + 8
+SCROLL_X = 313  # the 2 px scroll track
+STRIP_Y, STRIP_W = 19, 304  # the type filter strip
+HEADER_BG = (0x16, 0x16, 0x16)  # album / playlist header row
 
 
 @dataclass
@@ -49,7 +55,7 @@ class KeySlot:
     color: tuple[int, int, int]
     ring: bool = False  # key 5's circled main action
     px: int = 20
-    badge: bool = False  # orange dot: holding this key does something too
+    badge: str | None = None  # icon of what holding this key does (shown on a small orange disc)
 
 
 @dataclass
@@ -155,21 +161,80 @@ class Renderer:
         self.animating = True
         return int((now - self._anim.dots_epoch) / period) % steps + 1
 
-    def _status_bar(self, c: Canvas, s: AppState, label: str, wall: time.struct_time) -> None:
-        """Screen title, then the active room (icon + name), then the status icons and clock."""
-        mono = font("mono", 12)
-        right_edge = self._status_right(c, s, wall) - 8
+    def _status_bar(
+        self,
+        c: Canvas,
+        s: AppState,
+        label: str,
+        wall: time.struct_time,
+        *,
+        crumb: tuple[str | None, str] | None = None,
+        search: bool = False,
+        now: float = 0.0,
+    ) -> None:
+        """Where you are (five dots, then the title, a breadcrumb or the search field), the active room, status icons, clock."""
+        mono, sans = font("mono", 12), font("sans", 12)
+        right_edge = self._status_right(c, s, wall) - 5
         if s.api_status == "error" and s.api_error:
             # Why the Music Assistant remote is not connected (the player itself may be fine).
             c.text(8, 0, ellipsize(s.api_error, mono, right_edge - 8), mono, RED, line_height=16, spacing=0.5)
             return
-        x = c.text(8, 0, label, mono, DIM, line_height=16, spacing=1) + 8
-        room_w = min(ROOM_MAX_W, right_edge - x - 15)
-        if room_w >= 24:
-            remote = not s.active_is_self
-            col = ORANGE if remote else DIM
-            c.icon(s.active_icon, 11, col, x + 5.5, 8)
-            c.text(x + 15, 0, ellipsize(s.active_label, font("sans", 12), room_w), font("sans", 12), FG if remote else DIM, line_height=16)
+        # the active room, right-aligned before the status icons; it gives way so the title fits
+        if search:
+            need = 120
+        elif crumb is not None and crumb[0] is not None:
+            need = min(c.text_width(crumb[1], mono), CRUMB_MAX_W) + 2 * c.text_width("‹", mono) + 30 + 12
+        else:
+            need = c.text_width(crumb[1] if crumb else label, mono, 1)
+        room_w = max(ROOM_MIN_W, min(ROOM_MAX_W, right_edge - 14 - 8 - LABEL_X - need))
+        name = ellipsize(s.active_label, sans, room_w)
+        room_x = right_edge - c.text_width(name, sans) - 14
+        c.icon(s.active_icon, 11, FG, room_x + 5.5, 8)
+        c.text(room_x + 14, 0, name, sans, FG, line_height=16)
+        left_end = room_x - 8
+        if search:
+            self._search_field(c, s, left_end, now)
+            return
+        x = 8
+        for i, view in enumerate(VIEWS):  # five dots: which screen of the carousel this is
+            if view == s.view:
+                c.rect(x + 6 * i, 6, 4, 4, FG)
+            else:
+                c.outline(x + 6 * i, 6, 4, 4, DIMMER)
+        x = LABEL_X
+        if crumb is None or crumb[0] is None:
+            c.text(x, 0, ellipsize(crumb[1] if crumb else label, mono, left_end - x, 1), mono, DIM, line_height=16, spacing=1)
+            return
+        parent, current = crumb
+        current = ellipsize(current, mono, CRUMB_MAX_W)
+        cur_w = c.text_width(current, mono)
+        arrow_w = c.text_width("‹", mono)
+        x = c.text(x, 0, "‹", mono, DIMMER, line_height=16) + 4
+        parent_w = left_end - x - cur_w - arrow_w - 8
+        if parent_w >= 3 * arrow_w:  # the level above, when there is room for it
+            x = c.text(x, 0, ellipsize(parent, mono, parent_w), mono, DIM, line_height=16) + 4
+            x = c.text(x, 0, "›", mono, DIMMER, line_height=16) + 4
+        c.text(x, 0, ellipsize(current, mono, left_end - x), mono, FG, line_height=16)
+
+    def _search_field(self, c: Canvas, s: AppState, right: float, now: float) -> None:
+        """The search text field in place of the title: orange underline and cursor while typing."""
+        sans = font("sans", 12)
+        focus = s.search_focus
+        col = ORANGE if focus else DIM
+        c.icon("search", 11, col, 13.5, 7)
+        text_x, width = 23, round(right) - 23 - 8
+        text = s.search_text
+        w = c.text_width(text, sans)
+        if w > width:
+            c.text_clipped(text_x, 1, width, text, sans, FG, line_height=13, offset=w - width)
+            w = width
+        elif text:
+            c.text(text_x, 1, text, sans, FG, line_height=13)
+        elif not focus:
+            c.text(text_x, 0, "SEARCH", font("mono", 12), DIM, line_height=16, spacing=1)
+        if focus:
+            c.rect(text_x + w + 1, 2, 6, 11, ORANGE)
+        c.rect(8, 14, round(right) - 8, 1, col if focus else DIMMER)
 
     def _status_simple(self, c: Canvas, label: str, wall: time.struct_time, *, icons: bool, s: AppState | None = None) -> None:
         c.text(8, 0, label, font("mono", 12), DIM, line_height=16, spacing=1)
@@ -237,8 +302,10 @@ class Renderer:
             if slot.ring:
                 c.ring(x - 11, KEY_BAR_TOP + 5, 22, slot.color, width=2)
                 c.icon(slot.icon, 12, slot.color, x, cy)
-                if slot.badge:
-                    c.ring(x + 6, KEY_BAR_TOP + 2, 7, ORANGE, width=1, fill=ORANGE)
+                if slot.badge:  # what holding 5 does: a small orange disc with its icon
+                    bx, by = x + 1, KEY_BAR_TOP + 15
+                    c.ring(bx, by, 15, BG, width=2, fill=ORANGE)
+                    c.icon(slot.badge, 9, BG, bx + 7.5, by + 7.5)
             else:
                 c.icon(slot.icon, slot.px, slot.color, x, cy)
             c.rect(x, KEY_BAR_TOP + 29, 1, 5, slot.color if slot.color != GRID else GRID)
@@ -258,17 +325,26 @@ class Renderer:
         return TAB_LABELS[view_step(s.view, -1)], TAB_LABELS[view_step(s.view, 1)]
 
     def _toast(self, img: Image.Image, s: AppState, now: float) -> None:
-        """A one-line message above the bottom bar for about 2 s; keys keep working."""
+        """A one-line inverted strip above the key bar for about 2 s; keys keep working.
+
+        Orange square = done, red = a problem. The part after " · " (usually the room) is grey,
+        and the line along the bottom runs down while it shows.
+        """
         text = s.toast_text(now)
         if text is None:
             return
+        self.animating = True
         c = Canvas.wrap(img)
-        sans = font("sans", 12)
-        w = min(296, c.text_width(text, sans) + 20)
-        x = round(160 - w / 2)
-        c.rect(x, TOAST_Y, w, 20, TOAST_BG)
-        c.rect(x, TOAST_Y, 2, 20, ORANGE)
-        c.text(160, TOAST_Y + 3, ellipsize(text, sans, w - 20), sans, FG, line_height=15, anchor="m")
+        mono = font("mono", 12)
+        c.rect(TOAST_X, TOAST_Y, TOAST_W, TOAST_H, FG)
+        c.rect(TOAST_X + 8, TOAST_Y + 8, 6, 6, RED if s.toast_problem else ORANGE)
+        head, _, tail = text.upper().partition(" · ")
+        x, end = TOAST_X + 21, TOAST_X + TOAST_W - 8
+        x = c.text(x, TOAST_Y + 4, ellipsize(head, mono, end - x, 0.5), mono, BG, line_height=14, spacing=0.5)
+        if tail and x + 20 < end:
+            c.text(x + 6, TOAST_Y + 4, ellipsize(f"· {tail}", mono, end - x - 6, 0.5), mono, DIMMER, line_height=14, spacing=0.5)
+        left = max(0.0, s.toast_until - now) / max(0.1, s.toast_seconds)
+        c.rect(TOAST_X, TOAST_Y + TOAST_H - 2, round(TOAST_W * min(1.0, left)), 2, DIM)
 
     # -- Now Playing --------------------------------------------------------
 
@@ -474,11 +550,17 @@ class Renderer:
     # -- list screens (Rooms, Library, Queue, Sound) -------------------------
 
     def _list_screen(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
-        """The frame every list screen shares; the lists themselves arrive in steps 4 to 7."""
+        """The frame every list screen shares: status bar, the list, the key bar."""
         page = (s.library_stack or [root_page()])[-1]
-        label = ellipsize(breadcrumb(s.library_stack), font("mono", 12), 150) if s.view == "library" else VIEW_TITLES[s.view]
-        self._status_bar(c, s, label, wall)
+        library = s.view == "library" and s.api_ready
+        if library and page.source == "search":
+            self._status_bar(c, s, "", wall, search=True, now=now)
+        elif library:
+            self._status_bar(c, s, "", wall, crumb=crumb(s.library_stack))
+        else:
+            self._status_bar(c, s, VIEW_TITLES[s.view], wall)
         mono = font("mono", 12)
+        key5: tuple[str, str | None] | None = ("check", None)  # key 5's icon and its hold badge
         if not s.api_ready:
             c.text(160, 46, "NOT CONNECTED TO", mono, DIM, line_height=15, spacing=1, anchor="m")
             c.text(160, 62, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=1, anchor="m")
@@ -487,27 +569,60 @@ class Renderer:
             else:
                 x = c.text(124, 92, "RETRYING", mono, ORANGE, line_height=15, spacing=1)
                 c.dots(x + 6, 99, ORANGE, self._phase(now))
+            key5 = None
         elif s.view == "rooms":
             self._rooms(c, s)
-        elif s.view == "library":
+            key5 = ("check", "arrow_right")  # make active · hold: move the music here
+        elif library:
             self._library(c, s, page, now)
+            key5 = self._library_key5(s, page)
         else:
             c.text(160, 54, "COMING SOON", mono, DIM, line_height=15, spacing=1, anchor="m")
-        hold = hold_action(s.view) is not None
-        if s.view == "library":  # holding 5 only adds tracks
-            item = page.selected_item()
-            hold = item is not None and item.is_track and not s.search_focus
+        off = key5 is None
+        icon, badge = key5 or ("play", None)
         self._key_bar(
             c,
             [
-                KeySlot("arrow_up", BLUE),
-                KeySlot("check", ORANGE, ring=True, badge=hold),
-                KeySlot("arrow_down", FG),
+                KeySlot("arrow_up", GRID if off else BLUE),
+                KeySlot(icon, GRID if off else ORANGE, ring=True, badge=badge),
+                KeySlot("arrow_down", GRID if off else FG),
                 KeySlot("vol_down", GREEN),
                 KeySlot("vol_up", GREEN),
             ],
             self._tabs(s),
         )
+
+    @staticmethod
+    def _library_key5(s: AppState, page: ListPage) -> tuple[str, str | None] | None:
+        """Key 5 follows the row: open (→), play (▶); a track also shows the add-to-queue badge."""
+        item = page.selected_item()
+        if item is None:
+            return None
+        if item.opens or (item.kind == "action" and item.action == "search"):
+            return ("arrow_right", None)
+        return ("play", "queue" if item.is_track else None)
+
+    @staticmethod
+    def _brackets(c: Canvas, x: int, y: int, w: int, h: int, color: Color = ORANGE) -> None:
+        """The selection: four 6 px corner brackets, 2 px thick, around a row."""
+        for bx in (x, x + w - 6):
+            for by in (y, y + h - 6):
+                c.rect(bx, by if by == y else y + h - 2, 6, 2, color)
+                c.rect(bx if bx == x else x + w - 2, by, 2, 6, color)
+
+    @staticmethod
+    def _cell(c: Canvas, x: int, y: int, icon: str, color: Color) -> None:
+        """A 24 px boxed type icon at the start of a row (when there is no cover)."""
+        c.outline(x, y, CELL_PX, CELL_PX, GRID)
+        c.icon(icon if r.has_icon(icon, 14) else "folder", 14, color, x + CELL_PX / 2, y + CELL_PX / 2)
+
+    def _scroll_mark(self, c: Canvas, list_top: int, track_h: int, first: float, shown: float) -> None:
+        """A 2 px track at the right edge; the thumb shows which part of the list is on screen."""
+        if shown >= 1:
+            return
+        c.rect(SCROLL_X, list_top, 2, track_h, RING)
+        h = max(8, round(track_h * shown))
+        c.rect(SCROLL_X, list_top + round((track_h - h) * min(1.0, first / max(1e-6, 1 - shown))), 2, h, DIM)
 
     # -- Rooms ----------------------------------------------------------------
 
@@ -518,181 +633,216 @@ class Renderer:
         top = visible_top(s, rows)
         for i, row in enumerate(rows[top : top + VISIBLE_ROWS]):
             self._room_row(c, s, row, LIST_TOP + i * ROW_H, selected=top + i == index)
-        self._scroll_mark(c, top, len(rows), LIST_TOP, VISIBLE_ROWS)
+        if len(rows) > VISIBLE_ROWS:
+            self._scroll_mark(c, LIST_TOP, LIST_H - 4, top / len(rows), VISIBLE_ROWS / len(rows))
 
     def _room_row(self, c: Canvas, s: AppState, row: RoomRow, y: int, *, selected: bool) -> None:
         room = row.room
         active = row.is_active(s)
         bright = row.usable and not row.off  # off and unavailable rows are dimmed
-        if active or selected:
-            c.rect(0, y, ROW_RIGHT, ROW_H - 1, WARM if active else SELECTED)
+        if active:
+            c.rect(ROW_X, y, ROW_W, ROW_H, WARM)
         if selected:
-            c.rect(0, y, 2, ROW_H - 1, FG)
+            self._brackets(c, ROW_X, y, ROW_W, ROW_H)
         indent = 14 * row.depth
+        cell_x = ROW_X + 8 + indent
         icon = "speaker" if row.is_self else ("group" if room.is_group and row.depth == 0 else "cast")
-        c.icon(icon, 11, ORANGE if active else (DIM if bright else DIMMER), ROW_ICON_X + indent, y + 9)
-        mono, sans = font("mono", 12), font("sans", 12)
+        self._cell(c, cell_x, y + 2, icon, ORANGE if active else (DIM if bright else DIMMER))
+        sans = font("sans", 12)
+        right = ROW_X + ROW_W - 6
         if row.expandable:
-            c.icon("chevron_down" if row.expanded else "chevron_right", 10, DIM, ROW_CHEVRON_X, y + 9)
+            c.icon("chevron_down" if row.expanded else "chevron_right", 10, DIM, right - 4, y + ROW_H / 2)
+            right -= 12
         volume, muted = row.volume(s)
         if row.usable and volume is not None:
-            text, col = ("MUTE", RED) if muted else (str(volume), GREEN if bright else DIMMER)
-            c.text(ROW_VOLUME_X, y + 1, text, mono, col, line_height=15, anchor="r")
-        name_x = ROW_TEXT_X + indent
-        label = group_label(s, row) + (" · THIS DEVICE" if row.is_self else "")
+            if muted:
+                c.icon("vol_mute", 20, RED, right - 10, y + ROW_H / 2)
+            else:
+                big = font("mono_light", 18)
+                c.text(right, y + 4, str(volume), big, GREEN if active else (DIM if bright else DIMMER), line_height=20, anchor="r")
+        elif not bright:
+            c.text(right, y + 4, "–", font("mono_light", 18), DIMMER, line_height=20, anchor="r")
+        name_x = cell_x + CELL_PX + 8
+        text_w = right - 34 - name_x
+        label = group_label(s, row)
         name_col = ORANGE if active else (FG if bright else DIMMER)
-        c.text(name_x, y + 1, ellipsize(label, sans, ROW_VOLUME_X - 34 - name_x), sans, name_col, line_height=15)
+        c.text(name_x, y + 1, ellipsize(label, sans, text_w), sans, name_col, line_height=15)
         playback, title = row.playing(s)
+        x = name_x
         if not row.usable:
             state = "Unavailable"
         elif row.off:
             state = "Off"
-        elif playback in ("playing", "paused"):
-            word = "Playing" if playback == "playing" else "Paused"
-            state = f"{word} · {title}" if title else word
+        elif playback == "playing" and title:
+            for i, h in enumerate((5, 9, 7)):  # level bars before what plays
+                c.rect(x + 3 * i, y + 23 - h, 2, h, ORANGE)
+            x += 13
+            state = title
+        elif playback == "paused":
+            state = f"Paused · {title}" if title else "Paused"
         else:
             state = "Idle"
-        c.text(name_x, y + 14, ellipsize(state, sans, ROW_VOLUME_X - name_x), sans, DIM if bright else DIMMER, line_height=13)
-
-    def _scroll_mark(self, c: Canvas, top: int, total: int, list_top: int, visible: int) -> None:
-        """A thin bar at the right edge when the list is longer than the screen."""
-        if total <= visible:
-            return
-        track = visible * ROW_H
-        h = max(8, round(track * visible / total))
-        y = list_top + round((track - h) * top / (total - visible))
-        c.rect(317, list_top, 1, track, GRID)
-        c.rect(316, y, 3, h, DIM)
+        if row.is_self:
+            state = f"This device · {state}"
+        sub_col = FG if playback == "playing" and bright and title else (DIM if bright else DIMMER)
+        c.text(x, y + 14, ellipsize(state, sans, text_w - (x - name_x)), sans, sub_col, line_height=13)
 
     # -- Library --------------------------------------------------------------
 
     def _library(self, c: Canvas, s: AppState, page: ListPage, now: float) -> None:
-        mono, sans = font("mono", 12), font("sans", 12)
-        list_top, visible = LIST_TOP, visible_rows(page)
+        list_top, height = LIST_TOP, list_height(page)
         if page.has_filter:
-            self._library_header(c, s, page, now)
-            list_top = LIST_TOP + ROW_H
-        top = window(page.selected, page.top, len(page.items), visible)
-        for i, item in enumerate(page.items[top : top + visible]):
-            index = top + i
-            y = list_top + i * ROW_H
-            if item.kind == "header":
-                self._library_header_row(c, s, page, item, y)
-            else:
-                self._library_row(c, s, item, y, selected=index == page.selected and not s.search_focus, now=now)
-        self._scroll_mark(c, top, len(page.items), list_top, visible)
+            self._filter_strip(c, page)
+            list_top = FILTERED_LIST_TOP
+        top = fit_top(page.items, page.selected, page.top, height)
+        y = list_top
+        for index in range(top, len(page.items)):
+            item = page.items[index]
+            if y >= list_top + height:
+                break
+            self._library_item(c, s, page, item, y, selected=index == page.selected, now=now)
+            y += item.height
+        c.rect(0, list_top + height, SCROLL_X, 170 - list_top - height, BG)  # the next row only peeks in; the key bar follows
         if page.items:
+            total_h = sum(i.height for i in page.items)
+            above = sum(i.height for i in page.items[:top])
+            self._scroll_mark(c, list_top, height - 4, above / total_h, min(1.0, height / total_h))
             return
-        y = list_top + 22
         if page.loading:
-            self._placeholder_rows(c, list_top, visible, now)
+            self._placeholder_rows(c, list_top, height)
         elif page.error:
-            c.text(160, y, page.error, mono, RED, line_height=15, spacing=1, anchor="m")
+            self._list_message(c, "cloud", RED, page.error, "CHECK MUSIC ASSISTANT", [("ESC", "BACK"), ("3", TAB_LABELS[view_step(s.view, -1)])])
         else:
-            empty = {
-                "pinned": "NOTHING PINNED YET · P PINS",
-                "favorites": "NO FAVORITES YET",
-                "recent": "NOTHING PLAYED YET",
-                "search": f"NO RESULTS FOR {s.search_text.upper()}" if s.search_text.strip() else "TYPE TO SEARCH ALL SERVICES",
-            }.get(page.source, "EMPTY")
-            c.text(160, y, ellipsize(empty, sans if page.source == "search" else mono, 296), mono, DIM, line_height=15, spacing=0.5, anchor="m")
-
-    def _library_header(self, c: Canvas, s: AppState, page: ListPage, now: float) -> None:
-        """Search: the text field and the type filter. Favorites: the type filter."""
-        mono, sans = font("mono", 12), font("sans", 12)
-        y = LIST_TOP + 4
-        flt = f"‹ {FILTER_LABELS[page.filter]} ›"
-        flt_w = c.text_width(flt, mono, 1)
-        c.text(312, y, flt, mono, FG, line_height=15, spacing=1, anchor="r")
-        if page.source != "search":
-            c.text(8, y, "SHOW", mono, DIM, line_height=15, spacing=1)
-            return
-        field_w = 304 - flt_w - 12
-        c.icon("search", 11, ORANGE if s.search_focus else DIM, 14, y + 7)
-        text = s.search_text
-        if text:
-            w = c.text_width(text, sans)
-            x0 = 26
-            if w > field_w - 30:
-                c.text_clipped(x0, y, field_w - 26, text, sans, FG, line_height=15, offset=w - (field_w - 30))
-                w = field_w - 30
+            text = s.search_text.strip()
+            if page.source == "search" and text:
+                self._list_message(c, "search", DIMMER, f"NO RESULTS FOR “{text}”", "TRY FEWER LETTERS", [("ESC", "CLEAR"), ("Z/C", "FILTER")])
+            elif page.source == "search":
+                self._list_message(c, "search", DIMMER, "TYPE TO SEARCH", "LIBRARY AND EVERY SERVICE", [])
             else:
-                c.text(x0, y, text, sans, FG, line_height=15)
-        else:
-            w = 0
-            if not s.search_focus:
-                c.text(26, y, "SEARCH", mono, DIM, line_height=15, spacing=1)
-        c.rect(8, y + 19, field_w, 1, ORANGE if s.search_focus else GRID)
-        if s.search_focus and self._phase(now, period=0.5, steps=2) == 1:
-            c.rect(26 + w + 1, y + 1, 6, 13, ORANGE)
+                empty = {"pinned": ("NOTHING PINNED YET", "P PINS THE SELECTED ITEM"), "favorites": ("NO FAVORITES YET", ""),
+                         "recent": ("NOTHING PLAYED YET", "")}.get(page.source, ("NOTHING HERE", ""))
+                self._list_message(c, None, DIMMER, *empty, [("ESC", "BACK")])
 
-    def _placeholder_rows(self, c: Canvas, list_top: int, visible: int, now: float) -> None:
-        """Loading: grey rows where the list will be; the one in turn is a shade lighter."""
-        lit = self._phase(now, period=0.4, steps=visible) - 1
-        for i in range(visible):
+    def _filter_strip(self, c: Canvas, page: ListPage) -> None:
+        """‹ ALL ARTISTS ALBUMS … ›, the chosen type on orange; scrolls so the chosen one is in view."""
+        mono = font("mono", 12)
+        words = [FILTER_LABELS[f] for f in FILTERS]
+        widths = [c.text_width(w, mono) + 6 for w in words]
+        lead = c.text_width("‹", mono) + 4
+        avail = STRIP_W - 2 * lead
+        chosen = FILTERS.index(page.filter)
+        start = 0
+        while sum(widths[start : chosen + 1]) + 2 * (chosen - start) > avail:
+            start += 1
+        c.text(ROW_X, STRIP_Y, "‹", mono, FG, line_height=14)
+        x = ROW_X + lead
+        for i in range(start, len(words)):
+            if x + widths[i] > ROW_X + STRIP_W - lead:
+                break
+            if i == chosen:
+                c.rect(x, STRIP_Y, widths[i], 14, ORANGE)
+            c.text(x + 3, STRIP_Y, words[i], mono, BG if i == chosen else DIM, line_height=14)
+            x += widths[i] + 2
+        c.text(ROW_X + STRIP_W, STRIP_Y, "›", mono, FG, line_height=14, anchor="r")
+
+    def _placeholder_rows(self, c: Canvas, list_top: int, height: int) -> None:
+        """Loading: grey rows where the list will be (no animation)."""
+        for i in range(height // ROW_H):
             y = list_top + i * ROW_H
-            col = GRID if i == lit else DIMMER
-            c.rect(6, y + 2, COVER_PX, COVER_PX, col)
-            c.rect(38, y + 5, 150 - 24 * (i % 2), 8, col)
-            c.rect(38, y + 17, 90 + 20 * (i % 3), 6, col)
+            c.rect(ROW_X + 6, y + 2, CELL_PX, CELL_PX, RING)
+            c.rect(ROW_TEXT_X, y + 7, (150, 110, 170)[i % 3], 8, RING)
+            c.rect(ROW_TEXT_X, y + 19, (90, 70, 110)[i % 3], 6, SELECTED)
 
-    def _library_header_row(self, c: Canvas, s: AppState, page: ListPage, item: LibItem, y: int) -> None:
-        """An album / playlist header (cover, title, artist, track count) or a search group label."""
+    def _list_message(self, c: Canvas, icon: str | None, color: Color, line1: str, line2: str, keys: list[tuple[str, str]]) -> None:
+        """Empty and error states: an icon, two lines, and the keys that help."""
+        mono = font("mono", 12)
+        y = 44
+        if icon is not None:
+            c.icon(icon, 24, color, 160, y)
+            y += 18
+        else:
+            y += 6
+        c.text(160, y, ellipsize(line1, mono, 296, 1), mono, FG, line_height=15, spacing=1, anchor="m")
+        if line2:
+            c.text(160, y + 15, ellipsize(line2, mono, 296, 1), mono, DIM, line_height=15, spacing=1, anchor="m")
+        if keys:
+            self._key_caps(c, 160, y + 38, keys)
+
+    def _key_caps(self, c: Canvas, cx: float, y: float, keys: list[tuple[str, str]]) -> None:
+        """``[ESC] CLEAR   [Z/C] FILTER``: boxed keys, dim words, centred on ``cx``."""
+        mono = font("mono", 12)
+        parts = [(c.text_width(k, mono, 1) + 6, c.text_width(d, mono, 1)) for k, d in keys]
+        x = cx - (sum(kw + 5 + dw for kw, dw in parts) + 14 * (len(keys) - 1)) / 2
+        for (key, desc), (kw, dw) in zip(keys, parts, strict=True):
+            c.outline(round(x), round(y), kw, 14, DIMMER)
+            c.text(x + 3, y - 1, key, mono, FG, line_height=15, spacing=1)
+            c.text(x + kw + 5, y - 1, desc, mono, DIM, line_height=15, spacing=1)
+            x += kw + 5 + dw + 14
+
+    def _library_item(self, c: Canvas, s: AppState, page: ListPage, item: LibItem, y: int, *, selected: bool, now: float) -> None:
         mono, sans = font("mono", 12), font("sans", 12)
-        if page.source != "item":  # a group label in search results
-            label_w = c.text_width(item.title, mono, 1)
-            c.text(8, y + 8, item.title, mono, DIM, line_height=15, spacing=1)
-            c.rect(8 + label_w + 6, y + 15, 300 - label_w, 1, GRID)
+        if item.kind == "heading":  # TRACKS ............ 7
+            c.text(ROW_X + 6, y, item.title, mono, DIMMER, line_height=14, spacing=1)
+            c.text(ROW_X + ROW_W - 6, y, item.subtitle, mono, DIMMER, line_height=14, anchor="r")
             return
-        cover = s.images.get(item.image_url, COVER_PX) if item.image_url else None
-        if cover is not None:
-            c.paste(cover, 6, y + 2)
-        else:
-            c.icon(item.icon if r.has_icon(item.icon, 11) else "album", 11, DIM, 18, y + 13)
-        text_x = 6 + COVER_PX + 8
-        tracks = sum(1 for it in page.items if it.is_track)
-        count = f"{tracks} tracks" if page.done else f"{tracks}+ tracks"
-        c.text(text_x, y + 1, ellipsize(item.title, sans, 300 - text_x), sans, FG, line_height=15)
-        sub = " · ".join(p for p in (item.subtitle, count) if p)
-        c.text(text_x, y + 14, ellipsize(sub, sans, 300 - text_x), sans, DIM, line_height=13)
-        c.rect(6, y + ROW_H - 1, 306, 1, GRID)
-
-    def _library_row(self, c: Canvas, s: AppState, item: LibItem, y: int, *, selected: bool, now: float = 0.0) -> None:
+        header = item.kind == "header"
+        if header:
+            c.rect(ROW_X, y, ROW_W, ROW_H, HEADER_BG)
         if selected:
-            c.rect(0, y, ROW_RIGHT, ROW_H - 1, SELECTED)
-            c.rect(0, y, 2, ROW_H - 1, FG)
-        sans = font("sans", 12)
-        cover = s.images.get(item.image_url, COVER_PX) if item.image_url else None
-        if cover is not None:
-            c.paste(cover, 6, y + 2)
+            self._brackets(c, ROW_X, y, ROW_W, ROW_H)
+        on_album = page.source == "item" and page.parent is not None and page.parent.media_type in ("album", "playlist")
+        numbered = on_album and item.kind == "media" and item.is_track
+        cell_x, right = ROW_X + 6, ROW_X + ROW_W - 6
+        # what starts the row: a cover, a type icon in a box, a track number, or a bare action icon
+        if numbered:
+            c.text(cell_x + CELL_PX / 2, y + 7, str(item.number or page.items.index(item) - 2), mono, DIM, line_height=14, anchor="m")
+        elif item.kind == "action" and item.action != "search":
+            c.icon(item.icon, 14, ORANGE if selected else FG, cell_x + CELL_PX / 2, y + ROW_H / 2)
         else:
-            icon = item.icon if item.icon and r.has_icon(item.icon, 11) else ("folder" if item.opens else "track")
-            col = ORANGE if item.kind == "action" else DIM
-            if item.icon in ("play", "shuffle"):
-                c.icon(item.icon, 12 if item.icon == "play" else 11, col, 18, y + 13)
+            cover = s.images.get(item.image_url, COVER_PX) if item.image_url else None
+            if cover is not None:
+                c.paste(cover, cell_x, y + 2)
             else:
-                c.icon(icon, 11, col, 18, y + 13)
-        right = 300
-        if item.opens:
-            c.icon("chevron_right", 10, DIM, ROW_CHEVRON_X, y + 13)
-        if is_pinned(s.pins, item):
-            c.icon("pin", 11, ORANGE, right - 4, y + 13)
-            right -= 16
-        text_x = 6 + COVER_PX + 8
-        title_col = ORANGE if item.kind == "action" else FG
+                icon = item.icon or ("folder" if item.opens else "track")
+                self._cell(c, cell_x, y + 2, icon, ORANGE if selected else (FG if item.action == "search" else DIM))
+        # what ends it: a duration, the / key, a pin
+        if numbered and item.duration_s:
+            duration = format_time(item.duration_s * 1000)
+            c.text(right, y + 7, duration, mono, DIM, line_height=14, anchor="r")
+            right -= c.text_width(duration, mono) + 8
+        elif item.action == "search":
+            w = c.text_width("/", mono) + 6
+            c.outline(right - w, y + 7, w, 14, DIMMER)
+            c.text(right - w + 3, y + 6, "/", mono, FG, line_height=15)
+            right -= w + 8
+        elif item.uri and is_pinned(s.pins, item):
+            c.icon("pin", 11, ORANGE, right - 5.5, y + ROW_H / 2)
+            right -= 19
+        text_x = ROW_TEXT_X
+        title_font = font("sans_bold", 12) if header else sans
+        title_col = ORANGE if selected and item.kind == "action" and item.action != "search" else FG
+        subtitle = item.subtitle
+        if header:
+            tracks = [i for i in page.items if i.is_track]
+            minutes = round(sum(i.duration_s for i in tracks) / 60)
+            count = f"{len(tracks)}{'' if page.done else '+'} tracks"
+            subtitle = " · ".join(p for p in (item.subtitle.split(" · ")[0], count, f"{minutes} min" if minutes and page.done else "") if p)
+        elif item.source == "pinned":
+            subtitle = f"{len(s.pins)} of {MAX_PINS} · " + ", ".join(p["title"] for p in s.pins) if s.pins else "Nothing pinned yet · P pins"
+        if numbered:
+            subtitle = ""
+        width = right - text_x
+        title_y = y + (1 if subtitle else 7)
         if selected:  # the selected row scrolls a long title instead of cutting it
             a = self._anim
             if item.title != a.row_title:
                 a.row_title, a.row_since = item.title, now
-            offset = self._marquee(c.text_width(item.title, sans) - (right - text_x), now - a.row_since)
-            c.text_clipped(text_x, y + (1 if item.subtitle else 7), right - text_x, item.title, sans, title_col, line_height=15, offset=offset, background=SELECTED)
-            if item.subtitle:
-                c.text(text_x, y + 14, ellipsize(item.subtitle, sans, right - text_x), sans, DIM, line_height=13)
-        elif item.subtitle:
-            c.text(text_x, y + 1, ellipsize(item.title, sans, right - text_x), sans, title_col, line_height=15)
-            c.text(text_x, y + 14, ellipsize(item.subtitle, sans, right - text_x), sans, DIM, line_height=13)
+            offset = self._marquee(c.text_width(item.title, title_font) - width, now - a.row_since)
+            c.text_clipped(text_x, title_y, width, item.title, title_font, title_col, line_height=15, offset=offset)
         else:
-            c.text(text_x, y + 7, ellipsize(item.title, sans, right - text_x), sans, title_col, line_height=15)
+            c.text(text_x, title_y, ellipsize(item.title, title_font, width), title_font, title_col, line_height=15)
+        if subtitle:
+            c.text(text_x, y + 14, ellipsize(subtitle, sans, width), sans, DIM, line_height=13)
 
     # -- Pairing -------------------------------------------------------------
 

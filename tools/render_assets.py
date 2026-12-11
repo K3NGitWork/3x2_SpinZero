@@ -65,13 +65,24 @@ ICONS: dict[str, str] = {
     "audiobook": '<path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/>',
     "arrow_up": '<path d="M12 20V5M6 11l6-6 6 6"/>',
     "arrow_down": '<path d="M12 4v15M6 13l6 6 6-6"/>',
-    "check": '<path d="M5 12l5 5 9-10"/>',
+    "check": '<path d="M4 12l5 5 11-11"/>',
+    "star": '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
+    "disc": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3"/>',
+    "cloud": '<path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.8 3.8 0 0 1 17.5 18z"/>',
+    "queue": '<path d="M3 6h18M3 12h18M3 18h11"/>',
 }
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
     *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
-    *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play", "check")],
+    *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
+    ("check", 12, 3.0),  # key 5 on Rooms
+    ("arrow_right", 12, 3.2),  # key 5: open
+    *[(n, 9, 3.6) for n in ("queue", "arrow_right")],  # the badge on key 5: what holding it does
+    # icons in the boxed 24 px cell at the start of a list row
+    *[(n, 14, 1.8) for n in ("search", "pin", "clock", "star", "disc", "cloud", "folder", "artist", "album", "track",
+                              "playlist", "radio", "podcast", "audiobook", "play", "shuffle", "speaker", "cast", "group")],
+    *[(n, 24, 1.6) for n in ("search", "cloud")],  # empty and error states
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
     *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right", "chevron_down")],

@@ -154,7 +154,7 @@ class RoomsScreen:
         if row is None:
             return
         if not row.usable:
-            s.show_toast(f"{row.room.name} is unavailable")
+            s.show_toast(f"{row.room.name} is unavailable", problem=True)
             return
         s.update(active_player_id=None if row.is_self else row.room.player_id)
 
@@ -165,13 +165,13 @@ class RoomsScreen:
         if row is None:
             return
         if not row.usable:
-            s.show_toast(f"{row.room.name} is unavailable")
+            s.show_toast(f"{row.room.name} is unavailable", problem=True)
             return
         self_id = s.self_room_id if s.self_room_id in s.rooms else None
         target = self_id if row.is_self else row.room.player_id
         source = self_id if s.active_is_self else s.active_player_id
         if target is None or source is None:
-            s.show_toast(f"{s.player_name} is not in Music Assistant yet")
+            s.show_toast(f"{s.player_name} is not in Music Assistant yet", problem=True)
             return
         if await self._remote.transfer(source, target):
             s.update(active_player_id=None if row.is_self else target)

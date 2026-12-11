@@ -25,9 +25,8 @@ ORANGE = (0xFF, 0x5A, 0x00)
 BLUE = (0x5B, 0x7F, 0xFF)
 GREEN = (0x2F, 0xD4, 0x7F)
 RED = (0xFF, 0x45, 0x60)
-TOAST_BG = (0x26, 0x26, 0x26)
 SELECTED = (0x1E, 0x1E, 0x1E)  # list row under the cursor
-WARM = (0x2A, 0x1A, 0x10)  # row background of the active room / playing track
+WARM = (0x1A, 0x12, 0x0C)  # row background of the active room / playing track
 
 Color = tuple[int, int, int]
 
@@ -39,6 +38,7 @@ FONT_DIRS = (
 )
 FONT_FILES = {
     "sans": ("DejaVuSans.ttf",),
+    "sans_bold": ("DejaVuSans-Bold.ttf", "DejaVuSans.ttf"),
     "mono": ("JetBrainsMono-Regular.ttf", "DejaVuSansMono.ttf"),
     "mono_light": ("JetBrainsMono-ExtraLight.ttf", "JetBrainsMono-Light.ttf", "JetBrainsMono-Regular.ttf", "DejaVuSansMono.ttf"),
 }

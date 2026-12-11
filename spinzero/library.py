@@ -35,18 +35,23 @@ SEARCH_MAX_CHARS = 64
 FILTERS: tuple[str, ...] = ("all", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook")
 FILTER_LABELS = {
     "all": "ALL", "artist": "ARTISTS", "album": "ALBUMS", "track": "TRACKS",
-    "playlist": "PLAYLISTS", "radio": "RADIO", "podcast": "PODCASTS", "audiobook": "BOOKS",
+    "playlist": "LISTS", "radio": "RADIO", "podcast": "PODCASTS", "audiobook": "BOOKS",
 }
 FILTERED_SOURCES = frozenset({"favorites", "search"})
 
-ROOT: tuple[tuple[str, str, str], ...] = (
-    ("Search…", "search", "search"),
-    ("Pinned", "pin", "pinned"),
-    ("Recently played", "clock", "recent"),
-    ("Favorites", "heart", "favorites"),
-    ("Library", "library", "library"),
-    ("Services", "folder", "services"),
+# title, icon, source, subtitle (Pinned gets its subtitle from the pins when drawn)
+ROOT: tuple[tuple[str, str, str, str], ...] = (
+    ("Search…", "search", "search", ""),
+    ("Pinned", "pin", "pinned", ""),
+    ("Recently played", "clock", "recent", "Across every room"),
+    ("Favorites", "star", "favorites", "Artists, albums, tracks, radio…"),
+    ("Library", "disc", "library", "Artists, albums, tracks, radio…"),
+    ("Services", "cloud", "services", "Spotify, Tidal, local files…"),
 )
+ROW_H = 28
+HEADING_H = 14  # a group label in search results
+LIST_H = 116  # 4 rows and a peek of the next
+FILTERED_LIST_H = 100  # below the filter strip
 LIBRARY_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("Artists", "artist"),
     ("Albums", "album"),
@@ -64,7 +69,8 @@ class LibItem:
 
     title: str
     subtitle: str = ""
-    kind: Literal["folder", "media", "action", "header"] = "media"  # header: a label row, never selected
+    # header: the album / playlist header row; heading: a group label in search results. Neither is ever selected.
+    kind: Literal["folder", "media", "action", "header", "heading"] = "media"
     media_type: str = ""
     uri: str = ""
     source: str = ""  # folders: what to load when opened
@@ -72,6 +78,8 @@ class LibItem:
     image_url: str | None = None
     icon: str = ""  # shown when there is no cover
     payload: Any = None  # the Music Assistant item, for follow-up calls
+    duration_s: int = 0  # tracks: shown on album and playlist pages
+    number: int = 0  # tracks: position on the album
 
     @property
     def plays(self) -> bool:
@@ -90,7 +98,11 @@ class LibItem:
 
     @property
     def selectable(self) -> bool:
-        return self.kind != "header"
+        return self.kind not in ("header", "heading")
+
+    @property
+    def height(self) -> int:
+        return HEADING_H if self.kind == "heading" else ROW_H
 
     @property
     def pinnable(self) -> bool:
@@ -138,6 +150,22 @@ class ListPage:
         return self.source in FILTERED_SOURCES
 
 
+def fit_top(items: list[LibItem], selected: int, top: int, height: int) -> int:
+    """First row on screen for rows of mixed height: ``selected`` fully in view, moving as little as possible."""
+    if not items:
+        return 0
+    top = max(0, min(top, selected, len(items) - 1))
+    while top < selected and sum(i.height for i in items[top : selected + 1]) > height:
+        top += 1
+    while top > 0 and sum(i.height for i in items[top - 1 :]) <= height:
+        top -= 1  # the end of the list in view: no empty space below it
+    return top
+
+
+def list_height(page: ListPage) -> int:
+    return FILTERED_LIST_H if page.has_filter else LIST_H
+
+
 def window(selected: int, top: int, total: int, visible: int) -> int:
     """First row on screen: keeps ``selected`` in view and moves as little as possible."""
     top = min(top, max(0, total - visible))
@@ -148,15 +176,11 @@ def window(selected: int, top: int, total: int, visible: int) -> int:
     return top
 
 
-def visible_rows(page: ListPage) -> int:
-    """Filtered pages (Favorites, Search) give one row to the filter / search line."""
-    return 3 if page.has_filter else 4
-
-
-def breadcrumb(stack: list[ListPage]) -> str:
-    """``LIBRARY › ALBUMS › Saltglass Harbour``, shortened to the last two levels below the top."""
-    titles = [p.title for p in stack[1:]]
-    return " › ".join(["LIB", *titles[-2:]]) if titles else "LIBRARY"
+def crumb(stack: list[ListPage]) -> tuple[str | None, str]:
+    """The status-bar breadcrumb: (the level above, this level); the top level has no level above."""
+    if len(stack) <= 1:
+        return None, "LIBRARY"
+    return stack[-2].title, stack[-1].title
 
 
 def album_actions() -> list[LibItem]:
@@ -174,17 +198,13 @@ def detail_header(parent: LibItem) -> LibItem:
     return LibItem(parent.title, parent.subtitle, "header", parent.media_type, image_url=parent.image_url, icon=parent.icon or parent.media_type)
 
 
-def type_heading(media_type: str) -> LibItem:
-    """A group label in search results (ARTISTS, ALBUMS, ...)."""
-    return LibItem(FILTER_LABELS.get(media_type, media_type.upper()), kind="header", media_type=media_type)
-
-
 def with_headings(items: list[LibItem]) -> list[LibItem]:
-    """Search results grouped by type, with a label row in front of each group."""
+    """Search results grouped by type, with a label row (TRACKS, 7) in front of each group."""
     out: list[LibItem] = []
     for item in items:
         if not out or out[-1].media_type != item.media_type:
-            out.append(type_heading(item.media_type))
+            count = sum(1 for i in items if i.media_type == item.media_type)
+            out.append(LibItem(FILTER_LABELS.get(item.media_type, item.media_type.upper()), str(count), "heading", item.media_type))
         out.append(item)
     return out
 
@@ -195,7 +215,10 @@ def is_pinned(pins: list[dict[str, str]], item: LibItem) -> bool:
 
 def root_page() -> ListPage:
     """The top level: Search, Pinned, Recently played, Favorites, Library, Services."""
-    items = [LibItem(t, kind="folder" if src != "search" else "action", source=src, action="search" if src == "search" else "", icon=icon) for t, icon, src in ROOT]
+    items = [
+        LibItem(t, sub, kind="folder" if src != "search" else "action", source=src, action="search" if src == "search" else "", icon=icon)
+        for t, icon, src, sub in ROOT
+    ]
     return ListPage("LIBRARY", "root", items=items, done=True)
 
 
@@ -240,14 +263,14 @@ class LibraryScreen:
         page.selected = index
         if index == next((i for i, it in enumerate(page.items) if it.selectable), 0):
             page.top = 0  # back at the first row: show the header above it
-        page.top = window(page.selected, page.top, len(page.items), visible_rows(page))
+        page.top = fit_top(page.items, page.selected, page.top, list_height(page))
         self._state.touch()
         if not page.done and not page.loading and page.selected >= len(page.items) - LOAD_AHEAD:
             self._load(page)
 
     def page_move(self, direction: int) -> None:
         """Fn+L / Fn+M: one screen up or down."""
-        self.move(direction * visible_rows(self.page))
+        self.move(direction * (list_height(self.page) // ROW_H))
 
     def back(self) -> bool:
         """One level up. False at the top level (Esc then goes to Now Playing)."""
@@ -364,7 +387,8 @@ class LibraryScreen:
             error = None
         except Exception as exc:  # noqa: BLE001 - shown on the page
             logger.warning("Loading %s failed: %s", page.source, exc)
-            items, done, error = [], True, "COULD NOT LOAD"
+            name = page.parent.title.upper() if page.parent is not None else page.title.upper()
+            items, done, error = [], True, f"{name} IS UNAVAILABLE" if page.source.startswith("browse:") else "COULD NOT LOAD"
         if page.generation != gen:
             return
         first = not page.items
@@ -426,7 +450,7 @@ class LibraryScreen:
         if len(pins) < len(s.pins):
             s.show_toast("Unpinned")
         elif len(pins) >= MAX_PINS:
-            s.show_toast(f"{MAX_PINS} pins already · unpin one first")
+            s.show_toast(f"{MAX_PINS} pins already · unpin one first", problem=True)
             return
         else:
             pins.append(item.to_pin())
@@ -446,16 +470,16 @@ class LibraryScreen:
             return await self._remote.resolve(item)
         except Exception as exc:  # noqa: BLE001 - shown as a toast
             logger.warning("Cannot open %s: %s", item.uri, exc)
-            self._state.show_toast("Not found in Music Assistant")
+            self._state.show_toast("Not found in Music Assistant", problem=True)
             return None
 
     async def _play(self, item: LibItem, option: str, *, shuffle: bool = False) -> None:
         s = self._state
         player_id = s.self_room_id if s.active_is_self else s.active_player_id
         if player_id is None or player_id not in s.rooms:
-            s.show_toast(f"{s.player_name} is not in Music Assistant yet")
+            s.show_toast(f"{s.player_name} is not in Music Assistant yet", problem=True)
             return
         if await self._remote.play(player_id, item, option, shuffle=shuffle):
             room = s.active_label
-            s.show_toast({"add": "Added to queue", "next": "Plays next"}.get(option, f"Playing in {room}"))
+            s.show_toast({"add": f"Added to queue · {room}", "next": f"Plays next · {room}"}.get(option, f"Playing in {room}"))
 

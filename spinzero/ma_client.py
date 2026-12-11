@@ -289,7 +289,7 @@ class MAService:
             if self._state.rooms:
                 s = self._state
                 if not s.active_is_self:
-                    s.show_toast(f"Lost Music Assistant · back to {s.player_name}")
+                    s.show_toast(f"Lost Music Assistant · back to {s.player_name}", problem=True)
                 s.rooms = {}  # the active room falls back to this device until we are back
                 s.touch()
             waiter.cancel()
@@ -341,7 +341,7 @@ class MAService:
         if room is not None and room.available:
             return
         s.active_player_id = None
-        s.show_toast(f"{room.name if room else 'Room'} is offline · back to {s.player_name}")
+        s.show_toast(f"{room.name if room else 'Room'} is offline · back to {s.player_name}", problem=True)
 
     def _absolute(self, url: str | None) -> str | None:
         if not url:
@@ -400,14 +400,14 @@ class MAService:
 
         client = self._client
         if client is None:
-            self._state.show_toast("Not connected to Music Assistant")
+            self._state.show_toast("Not connected to Music Assistant", problem=True)
             return False
         target, method = name.split(".")
         try:
             await getattr(getattr(client, target), method)(*args, **kwargs)
         except (MusicAssistantError, MusicAssistantClientException, aiohttp.ClientError, OSError) as exc:
             logger.warning("Music Assistant refused %s: %s", name, exc)
-            self._state.show_toast("Music Assistant refused that")
+            self._state.show_toast("Music Assistant refused that", problem=True)
             return False
         return True
 
@@ -692,4 +692,10 @@ def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:
         subtitle = _artists(item) or "Audiobook"
     else:
         subtitle = SUBTITLES.get(media_type, "")
-    return LibItem(name, subtitle, "media", media_type, uri, image_url=image_url, icon=media_type or "track", payload=item)
+    duration = getattr(item, "duration", None)
+    number = getattr(item, "track_number", None)
+    return LibItem(
+        name, subtitle, "media", media_type, uri, image_url=image_url, icon=media_type or "track", payload=item,
+        duration_s=int(duration) if isinstance(duration, int | float) else 0,
+        number=int(number) if isinstance(number, int) else 0,
+    )

@@ -5,7 +5,7 @@ import time
 
 from spinzero.input import KeyEvent
 from spinzero.keymap import Action, hold_action, lookup
-from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, breadcrumb, is_pinned, root_page, window
+from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, crumb, fit_top, is_pinned, root_page, window, with_headings
 from spinzero.mock import MOCK_SELF_ID, MockMA, mock_library, mock_rooms
 from spinzero.pins import MAX_PINS, PinStore
 from spinzero.state import AppState
@@ -46,11 +46,20 @@ def test_window_keeps_the_selection_in_view():
     assert window(3, 8, 5, 4) == 1  # the list got shorter
 
 
-def test_breadcrumb_keeps_the_last_two_levels():
-    a, b, c = ListPage("ALBUMS", "lib:album"), ListPage("Low Tide", "item"), ListPage("X", "item")
-    assert breadcrumb([root_page()]) == "LIBRARY"
-    assert breadcrumb([root_page(), a, b]) == "LIB › ALBUMS › Low Tide"
-    assert breadcrumb([root_page(), a, b, c]) == "LIB › Low Tide › X"
+def test_breadcrumb_shows_the_level_above_and_this_one():
+    a, b = ListPage("ALBUMS", "lib:album"), ListPage("Low Tide", "item")
+    assert crumb([root_page()]) == (None, "LIBRARY")
+    assert crumb([root_page(), a]) == ("LIBRARY", "ALBUMS")
+    assert crumb([root_page(), a, b]) == ("ALBUMS", "Low Tide")
+
+
+def test_rows_of_mixed_height_stay_in_view():
+    items = with_headings(mock_library()["artist"] + mock_library()["album"])
+    assert [i.height for i in items[:2]] == [14, 28]
+    last = len(items) - 1
+    top = fit_top(items, last, 0, 116)
+    assert sum(i.height for i in items[top : last + 1]) <= 116
+    assert fit_top(items, 1, top, 116) == 1
 
 
 def test_keys_on_the_library_screen():
@@ -77,7 +86,7 @@ def test_open_an_album_and_play_its_rows(tmp_path):
         _select_title(screen, "Afterglow")
         await screen.select()
         await _settle()
-        assert breadcrumb(s.library_stack) == "LIB › ALBUMS › Afterglow"
+        assert crumb(s.library_stack) == ("ALBUMS", "Afterglow")
         assert [i.title for i in screen.page.items][:4] == ["Afterglow", "Play", "Shuffle", "Velvet"]
         assert screen.page.selected == 1  # the header is never selected
         screen.move(-1)
@@ -87,12 +96,12 @@ def test_open_an_album_and_play_its_rows(tmp_path):
         assert s.rooms["kitchen"].title == "Neon Fern"
         assert _toast(s) == "Playing in Kitchen"
         await screen.add_to_queue()
-        assert _toast(s) == "Added to queue"
+        assert _toast(s) == "Added to queue · Kitchen"
         _select_title(screen, "Play")
         await screen.add_to_queue()  # hold 5 only adds tracks
-        assert _toast(s) == "Added to queue"
+        assert _toast(s) == "Added to queue · Kitchen"
         await screen.play_next()  # N on the Play row: the whole album
-        assert _toast(s) == "Plays next"
+        assert _toast(s) == "Plays next · Kitchen"
         assert screen.back() and screen.back() and screen.back()
         assert not screen.back()  # top level: Esc goes on to Now Playing
 
@@ -321,7 +330,7 @@ def test_search_results_are_grouped_and_headings_skipped(tmp_path):
         await asyncio.sleep(0.5)
         page = screen.page
         kinds = [(i.kind, i.title) for i in page.items]
-        assert kinds[0] == ("header", "ARTISTS") and ("header", "ALBUMS") in kinds
+        assert kinds[0] == ("heading", "ARTISTS") and ("heading", "ALBUMS") in kinds
         assert page.selected == 1
         screen.leave_field()
         screen.move(1)  # over the ALBUMS label
@@ -330,6 +339,6 @@ def test_search_results_are_grouped_and_headings_skipped(tmp_path):
         assert page.selected_item() is not None
         screen.change_filter(2)  # albums only: no labels
         await _settle()
-        assert all(i.kind != "header" for i in page.items)
+        assert all(i.kind != "heading" for i in page.items)
 
     asyncio.run(go())

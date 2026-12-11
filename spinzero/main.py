@@ -23,7 +23,7 @@ from .control import ActiveRoom
 from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
-from .library import LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
+from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
 from .rooms import VISIBLE_ROWS, RoomsScreen
 from .state import AppState, view_step
@@ -591,16 +591,34 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     shot("26_library_search", s, now=0.0)
 
     s = remote_base(None)
-    s.library_stack[:] = [root_page(), ListPage("ALBUMS", "lib:album", loading=True)]
+    s.library_stack[:] = [root_page(), ListPage("FAVORITES", "favorites", loading=True)]
     s.update(view="library")
     shot("27_library_loading", s)
+
+    s = remote_base(None)
+    s.library_stack[:] = [root_page(), ListPage("SEARCH", "search", done=True)]
+    s.update(view="library", search_text="zqxv", search_focus=True)
+    shot("28_library_no_results", s, now=0.0)
+
+    s = remote_base(None)
+    tidal = LibItem("Tidal", kind="folder", media_type="folder", source="browse:tidal://", icon="folder")
+    s.library_stack[:] = [root_page(), ListPage("SERVICES", "services", done=True), ListPage("Tidal", "browse:tidal://", parent=tidal, done=True, error="TIDAL IS UNAVAILABLE")]
+    s.update(view="library")
+    shot("29_library_unavailable", s)
+
+    s = remote_base("kitchen")
+    s.update(view="library")
+    s.library_stack[:] = [root_page()]
+    s.library_stack[0].selected = 1
+    s.show_toast("Plays next · Kitchen", seconds=3600)
+    shot("30_toast_plays_next", s)
 
     s = base()
     s.update(view="queue", api_status="offline")
     shot("20_list_not_connected", s)
 
     s = remote_base(None)
-    s.show_toast("Kitchen is offline · back to SpinZero", seconds=3600)
+    s.show_toast("Kitchen is offline · back to SpinZero", seconds=3600, problem=True)
     shot("21_toast", s)
 
     img = renderer.render_config_error("sendspin.listen_port", "MUST BE 1 TO 65535", wall=wall)

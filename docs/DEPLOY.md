@@ -75,7 +75,8 @@ rm -rf ~/.config/SpinZero ~/.local/state/SpinZero ~/.local/share/SpinZero   # se
 
 The build has only run in a cloud container so far. These need a check on a real CardputerZero:
 
-- The keycodes the keyboard driver sends for Fn combinations (Fn+H for help, Fn+Q/W/E for media keys, Fn+1 to Fn+5 assumed to be F1 to F5, Fn+L / Fn+M assumed to be Page Up / Page Down).
+- The keycodes the keyboard driver sends for Fn combinations (Fn+H for help, Fn+Q/W/E for media keys, Fn+1 to Fn+5 assumed to be F1 to F5, Fn+L / Fn+M assumed to be Page Up / Page Down)
+- DejaVu Sans Bold (`DejaVuSans-Bold.ttf`, in `fonts-dejavu-core`) for the album header title; without it the regular weight is used..
 - Whether key 5 sends a release event (hold 5 on list screens needs it), and how holding 5 for `ui.hold_ms` feels.
 - That the launcher hands over the framebuffer and keyboard cleanly, and takes them back on exit.
 - Audio through PipeWire to the ES8389 at low latency, and multi-room sync.

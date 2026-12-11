@@ -219,6 +219,8 @@ class AppState:
     dimmed: bool = False
     toast: str | None = None
     toast_until: float = 0.0
+    toast_seconds: float = 0.0  # how long it shows (the line along its bottom runs down)
+    toast_problem: bool = False  # a red square instead of the orange one
 
     # Music Assistant / Sendspin
     player_name: str = "SpinZero"
@@ -316,8 +318,9 @@ class AppState:
             pos = min(pos, self.duration_ms)
         return max(0, pos)
 
-    def show_toast(self, text: str, seconds: float = TOAST_S) -> None:
-        self.update(toast=text, toast_until=time.monotonic() + seconds)
+    def show_toast(self, text: str, seconds: float = TOAST_S, *, problem: bool = False) -> None:
+        """A one-line message: done (orange square) or a problem (red square)."""
+        self.update(toast=text, toast_until=time.monotonic() + seconds, toast_seconds=seconds, toast_problem=problem)
 
     def toast_text(self, now: float) -> str | None:
         return self.toast if self.toast and now < self.toast_until else None

@@ -168,8 +168,9 @@ def mock_library() -> dict[str, list[LibItem]]:
     for album, artist, cover, tracks in ALBUMS:
         uri = f"mock://album/{album}"
         lib["album"].append(LibItem(album, f"{artist} · 2024", "media", "album", uri, image_url=f"mock://{cover}", icon="album"))
-        for title in tracks:
-            lib["track"].append(LibItem(title, f"{artist} · {album}", "media", "track", f"mock://track/{title}", image_url=f"mock://{cover}", icon="track"))
+        for n, title in enumerate(tracks, 1):
+            lib["track"].append(LibItem(title, f"{artist} · {album}", "media", "track", f"mock://track/{title}", image_url=f"mock://{cover}",
+                                        icon="track", duration_s=180 + 37 * n, number=n))
     for artist in sorted({a[1] for a in ALBUMS}):
         lib["artist"].append(LibItem(artist, "Artist", "media", "artist", f"mock://artist/{artist}", icon="artist"))
     lib["playlist"] += [LibItem("Sunday Morning", "Playlist", "media", "playlist", "mock://playlist/sunday", icon="playlist"),
