@@ -38,6 +38,10 @@ Every option is explained in [config.example.yaml](../config.example.yaml). A mi
 
 If mDNS does not work on your network, set `sendspin.mode: connect` and `sendspin.server_url` to your Music Assistant Sendspin address.
 
+5. SpinZero also connects to the Music Assistant API (to act as a remote). It finds the server from the Sendspin connection, then shows a **Music Assistant login**: type your username and password (Tab or Enter moves between fields, Esc for later, Ctrl+R to show it again). Only a token is kept, in `~/.local/state/SpinZero/music_assistant.json`; the password is never saved. If the server isn't found within 15 s, the login asks for its address too.
+
+To skip the screen, set `music_assistant.token` (a long-lived token from your Music Assistant profile) or `music_assistant.username` and `password` in the config. The token can also come from the `SPINZERO_MA_TOKEN` environment variable; a value in the file wins. Playback never depends on this connection.
+
 ## 4. Check it
 
 - Try the UI without any server: `spinzero --mock` over SSH shows demo data on the screen.

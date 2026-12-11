@@ -19,7 +19,7 @@ The keys under the screen match the icons drawn above them.
 | F / X | volume up / down |
 | M, S, R | mute, shuffle, repeat |
 | Fn+H | help |
-| Ctrl+R | reconnect |
+| Ctrl+R | reconnect, show the Music Assistant login again |
 | Esc | quit |
 
 Holding Esc goes back to the launcher, as in every CardputerZero app. Quitting stops playback.
@@ -52,6 +52,7 @@ pytest
 | --- | --- |
 | `spinzero/main.py` | entry point, key dispatch, dimming, shutdown |
 | `spinzero/sendspin_client.py` | Sendspin player and controller (Music Assistant) |
+| `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token |
 | `spinzero/ui.py`, `render.py` | screens and drawing |
 | `spinzero/display.py` | framebuffer, window and headless displays |
 | `spinzero/input.py`, `keymap.py` | keyboard, headphone jack, battery; key bindings |

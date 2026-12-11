@@ -14,7 +14,7 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import yaml
 
@@ -156,15 +156,47 @@ def _parse_sendspin(d: dict[str, Any]) -> SendspinConfig:
     )
 
 
+MA_DEFAULT_PORT = 8095
+
+
+def bracket_ipv6(host: str) -> str:
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def normalize_ma_url(text: str) -> str:
+    """``192.168.1.10`` -> ``http://192.168.1.10:8095``. Plain http without a port gets 8095.
+
+    Raises ValueError for an address that cannot be a URL (bad port).
+    """
+    text = text.strip().rstrip("/")
+    if not text:
+        return ""
+    if "://" not in text:
+        if text.count(":") > 1:
+            text = bracket_ipv6(text)  # a bare IPv6 address
+        text = "http://" + text
+    parts = urlparse(text)
+    port = parts.port  # raises ValueError for a bad port
+    if not parts.hostname:
+        raise ValueError("no host")
+    if port is None and parts.scheme == "http":
+        text = urlunparse(parts._replace(netloc=f"{bracket_ipv6(parts.hostname)}:{MA_DEFAULT_PORT}"))
+    return text
+
+
 def _parse_ma(d: dict[str, Any]) -> MusicAssistantConfig:
     w = "music_assistant"
-    url = (_str(d, "url", w, "") or "").strip().rstrip("/")
+    url = (_str(d, "url", w, "") or "").strip()
     if url and urlparse(url).scheme not in ("http", "https"):
         raise ConfigError(f"{w}.url", "NEEDS http:// OR https://")
+    try:
+        url = normalize_ma_url(url)
+    except ValueError as exc:
+        raise ConfigError(f"{w}.url", "NOT A VALID ADDRESS") from exc
     # A value in the file wins over the environment.
     token = (_str(d, "token", w, "") or "").strip() or os.environ.get("SPINZERO_MA_TOKEN", "").strip()
     username = (_str(d, "username", w, "") or "").strip()
-    password = (_str(d, "password", w, "") or "") or os.environ.get("SPINZERO_MA_PASSWORD", "")
+    password = _str(d, "password", w, "") or ""
     if bool(username) != bool(password) and not token:
         raise ConfigError(f"{w}.{'password' if username else 'username'}", "SET BOTH USERNAME AND PASSWORD")
     return MusicAssistantConfig(url=url, token=token, username=username, password=password, verify_ssl=_bool(d, "verify_ssl", w, True))

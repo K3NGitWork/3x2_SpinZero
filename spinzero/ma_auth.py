@@ -50,6 +50,7 @@ class TokenStore:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+            os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)  # O_CREAT keeps the mode of a leftover .tmp
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"url": login.url, "token": login.token, "username": login.username}, fh)
             os.replace(tmp, self.path)

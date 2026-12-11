@@ -6,7 +6,8 @@ import stat
 
 from spinzero.config import parse_config
 from spinzero.ma_auth import StoredLogin, TokenStore
-from spinzero.ma_client import MAService, normalize_url
+from spinzero.config import normalize_ma_url as normalize_url
+from spinzero.ma_client import MAService
 from spinzero.state import AppState
 
 
@@ -97,3 +98,23 @@ def test_unreachable_server_shows_server_not_found(tmp_path):
     asyncio.run(go())
     login = svc._state.login  # noqa: SLF001
     assert login.error == "SERVER NOT FOUND" and login.ask_server and not login.busy
+
+
+def test_bad_server_address_is_a_login_error_not_a_crash(tmp_path):
+    svc, _ = _service(tmp_path)
+    svc.submit_login("1.2.3.4:80a", "seb", "pw")
+    assert asyncio.run(svc._handle_login_request()) is False  # noqa: SLF001
+    login = svc._state.login  # noqa: SLF001
+    assert login.error == "CHECK THE SERVER ADDRESS" and login.ask_server and not login.busy
+
+
+def test_hiding_the_server_row_moves_focus_off_it():
+    from spinzero.state import LoginForm
+
+    form = LoginForm()
+    form.show_server()
+    assert form.focus == 0
+    form.hide_server()
+    assert form.focus == 1 and not form.ask_server
+    form.move_focus(-1)
+    assert form.focus == 2

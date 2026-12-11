@@ -138,11 +138,11 @@ class MockMA:
     async def run(self) -> None:
         self._state.update(api_status="connecting", server_host="192.168.1.20")
         await asyncio.sleep(self._delay)
-        self._state.update(api_status="connected", api_error="")
+        self._state.update(api_status="connected", api_error=None)
         while True:
             await self._wake.wait()
             self._wake.clear()
-            self._state.update(api_status="connected", api_error="")
+            self._state.update(api_status="connected", api_error=None)
 
     def submit_login(self, server: str, username: str, password: str) -> None:
         self._state.login.busy = False

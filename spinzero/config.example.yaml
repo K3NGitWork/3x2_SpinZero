@@ -25,7 +25,7 @@ music_assistant:
   token: ""                   # or the SPINZERO_MA_TOKEN environment variable
   # ... or a username and password: SpinZero logs in and keeps a token.
   username: ""
-  password: ""                # or the SPINZERO_MA_PASSWORD environment variable
+  password: ""
   verify_ssl: true
 
 ui:

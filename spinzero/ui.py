@@ -142,7 +142,11 @@ class Renderer:
                 c.rect(x, 6, 5, 5, FG)
             else:
                 c.outline(x, 6, 5, 5, DIMMER)
-        c.text(23, 0, label, font("mono", 12), DIM, line_height=16, spacing=1)
+        if s.api_status == "error" and s.api_error:
+            # Why the Music Assistant remote is not connected (the player itself may be fine).
+            c.text(23, 0, ellipsize(s.api_error, font("mono", 12), 150), font("mono", 12), RED, line_height=16, spacing=0.5)
+        else:
+            c.text(23, 0, label, font("mono", 12), DIM, line_height=16, spacing=1)
         self._status_right(c, s, wall)
 
     def _status_simple(self, c: Canvas, label: str, wall: time.struct_time, *, icons: bool, s: AppState | None = None) -> None:

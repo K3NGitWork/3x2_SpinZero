@@ -48,6 +48,24 @@ class LoginForm:
     def first_field(self) -> int:
         return 0 if self.ask_server else 1
 
+    LAST = 2  # the password field
+
+    def move_focus(self, step: int) -> None:
+        """Tab/Down (+1) and Up (-1), wrapping over the visible fields."""
+        first = self.first_field
+        self.focus = first + (self.focus - first + step) % (self.LAST + 1 - first)
+
+    def first_empty(self) -> int | None:
+        return next((i for i in range(self.first_field, self.LAST + 1) if not self.value(i).strip()), None)
+
+    def hide_server(self) -> None:
+        """The server is known again: drop the server row and keep focus on a visible field."""
+        self.ask_server = False
+        self.focus = max(self.focus, 1)
+
+    def show_server(self) -> None:
+        self.ask_server, self.focus = True, 0
+
     def value(self, index: int) -> str:
         return getattr(self, self.FIELDS[index])
 

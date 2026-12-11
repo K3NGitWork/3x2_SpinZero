@@ -64,11 +64,15 @@ def test_music_assistant_needs_both_username_and_password():
     assert ma.has_login
 
 
-def test_music_assistant_env_fills_in_and_file_wins(monkeypatch):
+def test_music_assistant_token_env_fills_in_and_file_wins(monkeypatch):
     monkeypatch.setenv("SPINZERO_MA_TOKEN", "env-token")
-    monkeypatch.setenv("SPINZERO_MA_PASSWORD", "env-pw")
     assert parse_config(None).music_assistant.token == "env-token"
-    ma = parse_config({"music_assistant": {"token": "file-token", "username": "seb"}}).music_assistant
-    assert ma.token == "file-token" and ma.password == "env-pw"
-    ma = parse_config({"music_assistant": {"username": "seb", "password": "file-pw"}}).music_assistant
-    assert ma.password == "file-pw"
+    assert parse_config({"music_assistant": {"token": "file-token"}}).music_assistant.token == "file-token"
+
+
+def test_music_assistant_url_gets_the_default_port():
+    ma = parse_config({"music_assistant": {"url": "http://192.168.1.10/"}}).music_assistant
+    assert ma.url == "http://192.168.1.10:8095"
+    assert parse_config({"music_assistant": {"url": "https://ma.example.com"}}).music_assistant.url == "https://ma.example.com"
+    with pytest.raises(ConfigError):
+        parse_config({"music_assistant": {"url": "http://host:99999"}})

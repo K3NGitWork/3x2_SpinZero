@@ -242,15 +242,15 @@ class App:
         elif form.busy:
             pass
         elif key in ("KEY_TAB", "KEY_DOWN"):
-            form.focus = form.first_field + (form.focus - form.first_field + 1) % (3 - form.first_field)
+            form.move_focus(1)
         elif key == "KEY_UP":
-            form.focus = form.first_field + (form.focus - form.first_field - 1) % (3 - form.first_field)
+            form.move_focus(-1)
         elif key == "KEY_BACKSPACE":
             form.set_value(form.focus, form.value(form.focus)[:-1])
             form.error = None
         elif key == "KEY_ENTER":
-            missing = next((i for i in range(form.first_field, 3) if not form.value(i).strip()), None)
-            if form.focus < 2 and form.value(form.focus).strip():
+            missing = form.first_empty()
+            if form.focus < form.LAST and form.value(form.focus).strip():
                 form.focus += 1
             elif missing is not None:
                 form.focus = missing

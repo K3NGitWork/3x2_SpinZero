@@ -147,12 +147,7 @@ _PYGAME_KEYS = {
     "-": "KEY_MINUS",
     "=": "KEY_EQUAL",
     "f1": "KEY_F1",
-    "f2": "KEY_F2",
-    "f3": "KEY_F3",
-    "f4": "KEY_F4",
-    "f5": "KEY_F5",
     "backspace": "KEY_BACKSPACE",
-    "delete": "KEY_DELETE",
     ".": "KEY_DOT",
     ",": "KEY_COMMA",
     "/": "KEY_SLASH",
@@ -162,8 +157,6 @@ _PYGAME_KEYS = {
     "]": "KEY_RIGHTBRACE",
     "\\": "KEY_BACKSLASH",
     "`": "KEY_GRAVE",
-    "page up": "KEY_PAGEUP",
-    "page down": "KEY_PAGEDOWN",
 }
 
 

@@ -20,17 +20,15 @@ import contextlib
 import logging
 import time
 from typing import Any
-from urllib.parse import urlparse, urlunparse
 
 import aiohttp
 
-from .config import MusicAssistantConfig
+from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
 from .state import AppState
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PORT = 8095
 CONNECT_TIMEOUT_S = 10
 RETRY_S = (2, 5, 10, 30, 60)
 STALE_URL_ATTEMPTS = 3  # failed connects before the live Sendspin host wins over the stored URL
@@ -38,6 +36,10 @@ FIND_SERVER_S = 15  # wait this long for Music Assistant to dial us before askin
 
 class LoginError(Exception):
     """Shown on the login screen."""
+
+    def __init__(self, message: str, *, ask_server: bool = False) -> None:
+        super().__init__(message)
+        self.ask_server = ask_server  # the server address is the problem: show its field
 
 
 class MAService:
@@ -49,7 +51,6 @@ class MAService:
         self._store = store or TokenStore()
         self._client: Any = None
         self._session: aiohttp.ClientSession | None = None
-        self._url = ""
         self._wake = asyncio.Event()
         self._login_request: tuple[str, str, str] | None = None
         self._connected = False
@@ -57,8 +58,14 @@ class MAService:
     # -- lifecycle -------------------------------------------------------
 
     async def run(self) -> None:
-        from music_assistant_client.exceptions import CannotConnect, ConnectionClosed, ConnectionFailed, InvalidServerVersion
-        from music_assistant_models.errors import AuthenticationFailed, AuthenticationRequired, InvalidToken
+        from music_assistant_client.exceptions import (
+            CannotConnect,
+            ConnectionClosed,
+            ConnectionFailed,
+            InvalidServerVersion,
+            MusicAssistantClientException,
+        )
+        from music_assistant_models.errors import AuthenticationFailed, AuthenticationRequired, InvalidToken, MusicAssistantError
 
         connector = aiohttp.TCPConnector(ssl=None if self._config.verify_ssl else False)
         self._session = aiohttp.ClientSession(connector=connector)
@@ -66,8 +73,8 @@ class MAService:
         searching_since = time.monotonic()
         try:
             while True:
-                if self._login_request is not None:
-                    await self._handle_login_request()
+                if self._login_request is not None and await self._handle_login_request():
+                    attempt = 0  # a fresh login starts a fresh back-off
                 url = self._resolve_url(prefer_live=attempt >= STALE_URL_ATTEMPTS)
                 if not url:
                     # Music Assistant usually dials our Sendspin port within seconds;
@@ -98,9 +105,16 @@ class MAService:
                     if self._config.token:
                         self._state.update(api_status="error", api_error="TOKEN REJECTED")
                         await self._sleep_retry(len(RETRY_S) - 1)
+                    elif self._config.username:
+                        # A fresh login with the config password next time, but not in a tight loop.
+                        self._store.clear_token()
+                        self._state.update(api_status="error", api_error="LOGIN REJECTED")
+                        await self._sleep_retry(attempt)
+                        attempt += 1
                     else:
                         self._store.clear_token()
                         self._state.login.error = "LOGIN EXPIRED"
+                        self._state.login.dismissed = False  # a new problem: show the screen again
                         self._set_login_needed(ask_server=False)
                     continue
                 except InvalidServerVersion as exc:
@@ -110,6 +124,9 @@ class MAService:
                     continue
                 except (CannotConnect, ConnectionFailed, ConnectionClosed, aiohttp.ClientError, OSError, TimeoutError) as exc:
                     logger.info("Music Assistant API not reachable at %s (%s)", url, type(exc).__name__)
+                except (MusicAssistantError, MusicAssistantClientException) as exc:
+                    # Never let the API take the player down: log it and retry like a lost connection.
+                    logger.warning("Music Assistant API error at %s: %s", url, exc)
                 if self._connected:
                     attempt = 0  # it worked until now: retry soon
                 self._state.update(api_status="offline")
@@ -152,10 +169,7 @@ class MAService:
         stored = self._store.load().url
         live = ""
         if self._state.server_host:
-            host = self._state.server_host
-            if ":" in host and not host.startswith("["):
-                host = f"[{host}]"
-            live = f"http://{host}:{DEFAULT_PORT}"
+            live = f"http://{bracket_ipv6(self._state.server_host)}:{MA_DEFAULT_PORT}"
         if prefer_live and live:
             return live
         return stored or live
@@ -167,8 +181,7 @@ class MAService:
     def _set_login_needed(self, *, ask_server: bool, status: str = "login") -> None:
         login = self._state.login
         if ask_server and not login.ask_server:
-            login.ask_server = True
-            login.focus = 0
+            login.show_server()
         login.busy = False
         self._state.update(api_status=status)
         self._state.touch()
@@ -181,27 +194,28 @@ class MAService:
         self._state.touch()
         self._wake.set()
 
-    async def _handle_login_request(self) -> None:
+    async def _handle_login_request(self) -> bool:
+        """Log in with what the screen sent. True when a new token was stored."""
         request, self._login_request = self._login_request, None
         if request is None:
-            return
+            return False
         server, username, password = request
-        url = normalize_url(server) if server.strip() else self._resolve_url()
         login = self._state.login
-        if not url:
-            login.busy, login.error, login.ask_server, login.focus = False, "TYPE THE SERVER ADDRESS", True, 0
-            self._state.touch()
-            return
         try:
+            url = normalize_ma_url(server) if server.strip() else self._resolve_url()
+            if not url:
+                raise LoginError("TYPE THE SERVER ADDRESS", ask_server=True)
             await self._login(url, username, password)
-        except LoginError as exc:
-            login.busy, login.error = False, str(exc)
-            if str(exc) == "SERVER NOT FOUND":
-                login.ask_server, login.focus = True, 0
+        except (LoginError, ValueError) as exc:
+            error = exc if isinstance(exc, LoginError) else LoginError("CHECK THE SERVER ADDRESS", ask_server=True)
+            login.busy, login.error = False, str(error)
+            if error.ask_server:
+                login.show_server()
             self._state.touch()
-            return
+            return False
         login.busy, login.error, login.password = False, None, ""
-        self._state.touch()
+        self._state.update(api_status="connecting")  # closes the form while we connect
+        return True
 
     async def _login(self, url: str, username: str, password: str) -> str:
         from music_assistant_client.auth_helpers import login_with_token
@@ -216,7 +230,7 @@ class MAService:
             raise LoginError("WRONG USERNAME OR PASSWORD") from exc
         except (CannotConnect, ConnectionFailed, aiohttp.ClientError, OSError, TimeoutError) as exc:
             logger.info("Login: cannot reach %s (%s)", url, type(exc).__name__)
-            raise LoginError("SERVER NOT FOUND") from exc
+            raise LoginError("SERVER NOT FOUND", ask_server=True) from exc
         except (MusicAssistantError, MusicAssistantClientException) as exc:
             logger.warning("Login failed: %s", exc)
             raise LoginError("LOGIN FAILED") from exc
@@ -232,7 +246,6 @@ class MAService:
         client = MusicAssistantClient(url, self._session, token=token)
         await asyncio.wait_for(client.connect(), CONNECT_TIMEOUT_S)
         self._client = client
-        self._url = url
         ready = asyncio.Event()
         listen = asyncio.create_task(client.start_listening(ready))
         waiter = asyncio.create_task(ready.wait())
@@ -247,7 +260,7 @@ class MAService:
             self._remember(url, token)
             info = client.server_info
             logger.info("Music Assistant API connected: %s", getattr(info, "server_version", "?"))
-            self._state.login.ask_server = False
+            self._state.login.hide_server()
             self._state.update(api_status="connected", api_error=None)
             await listen
         finally:
@@ -270,24 +283,3 @@ class MAService:
             return
         if stored.url != url or stored.token != keep_token:
             self._store.save(StoredLogin(url=url, token=keep_token, username=stored.username))
-
-
-# ---------------------------------------------------------------------------
-# helpers (pure, tested without a server)
-
-
-def normalize_url(text: str) -> str:
-    text = text.strip().rstrip("/")
-    if not text:
-        return ""
-    if "://" not in text:
-        if text.count(":") > 1 and not text.startswith("["):
-            text = f"[{text}]"  # a bare IPv6 address
-        text = "http://" + text
-    parts = urlparse(text)
-    if parts.port is None and parts.scheme == "http":
-        host = parts.hostname or ""
-        if ":" in host:
-            host = f"[{host}]"
-        text = urlunparse(parts._replace(netloc=f"{host}:{DEFAULT_PORT}"))
-    return text
