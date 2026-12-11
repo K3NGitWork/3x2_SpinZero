@@ -321,7 +321,7 @@ def test_hold_5_queues_only_tracks_and_new_search_starts_empty(tmp_path):
 
 
 def test_search_results_are_grouped_and_headings_skipped(tmp_path):
-    s, screen = _screen(tmp_path)
+    _, screen = _screen(tmp_path)
 
     async def go():
         screen.open_search()
@@ -342,3 +342,20 @@ def test_search_results_are_grouped_and_headings_skipped(tmp_path):
         assert all(i.kind != "heading" for i in page.items)
 
     asyncio.run(go())
+
+
+def test_tracklist_numbers_header_and_pin():
+    from spinzero.library import detail_header, pinned_subtitle
+
+    lib = mock_library()
+    album = lib["album"][2]  # Afterglow, five tracks
+    tracks = [t for t in lib["track"] if t.subtitle.endswith(album.title)]
+    page = ListPage(album.title, "item", parent=album, items=[detail_header(album), *tracks], done=True)
+    assert page.is_tracklist and page.track_number(tracks[1]) == 2
+    assert page.header_subtitle(page.items[0]).startswith("Tessa Marlow · 5 tracks · ")
+    assert is_pinned([album.to_pin()], page.items[0])  # the header carries the album's uri
+    playlist = LibItem("Mix", "Playlist", "media", "playlist", "mock://playlist/mix")
+    mixed = ListPage("Mix", "item", parent=playlist, items=[detail_header(playlist), tracks[3], tracks[0]], done=True)
+    assert [mixed.track_number(t) for t in mixed.items[1:]] == [1, 2]  # place on the playlist, not on the album
+    assert pinned_subtitle([]) == "Nothing pinned yet · P pins"
+    assert pinned_subtitle([album.to_pin()]) == "1 of 9 · Afterglow"

@@ -98,10 +98,12 @@ class LibItem:
 
     @property
     def selectable(self) -> bool:
+        """Header rows and group labels are skipped by the selection."""
         return self.kind not in ("header", "heading")
 
     @property
     def height(self) -> int:
+        """Row height in px: 14 for a search group label, 28 for every other row."""
         return HEADING_H if self.kind == "heading" else ROW_H
 
     @property
@@ -140,9 +142,33 @@ class ListPage:
         item = self.items[self.selected] if 0 <= self.selected < len(self.items) else None
         return item if item is not None and item.selectable else None
 
+    @property
+    def first_row(self) -> int:
+        """The first row that can be selected (below the album header or a search group label)."""
+        return next((i for i, it in enumerate(self.items) if it.selectable), 0)
+
     def first_selectable(self) -> None:
-        """Skip header rows at the top (album header, search group label)."""
-        self.selected = next((i for i, it in enumerate(self.items) if it.selectable), 0)
+        self.selected = self.first_row
+
+    @property
+    def is_tracklist(self) -> bool:
+        """An album or playlist: header, Play, Shuffle, then numbered tracks with durations."""
+        return self.source == "item" and self.parent is not None and self.parent.media_type in ("album", "playlist")
+
+    def track_number(self, item: LibItem) -> int:
+        """The number a track row shows: its place on the album, or on the playlist."""
+        if self.parent is not None and self.parent.media_type == "album" and item.number:
+            return item.number
+        tracks = [i for i in self.items if i.is_track]
+        return next((n for n, t in enumerate(tracks, 1) if t is item), 0)
+
+    def header_subtitle(self, header: LibItem) -> str:
+        """``Aino Vesala · 11 tracks · 47 min`` (the count gets a + while more pages are to come)."""
+        tracks = [i for i in self.items if i.is_track]
+        minutes = round(sum(i.duration_s for i in tracks) / 60)
+        count = f"{len(tracks)}{'' if self.done else '+'} tracks"
+        artist = header.subtitle.split(" · ")[0]
+        return " · ".join(p for p in (artist, count, f"{minutes} min" if minutes and self.done else "") if p)
 
     @property
     def has_filter(self) -> bool:
@@ -163,6 +189,7 @@ def fit_top(items: list[LibItem], selected: int, top: int, height: int) -> int:
 
 
 def list_height(page: ListPage) -> int:
+    """Pixels the list gets: less on Favorites and Search, where the filter strip sits on top."""
     return FILTERED_LIST_H if page.has_filter else LIST_H
 
 
@@ -195,18 +222,28 @@ def all_tracks_row(artist: LibItem) -> LibItem:
 
 def detail_header(parent: LibItem) -> LibItem:
     """The small header of an album or playlist: cover, title, artist (track count added when drawn)."""
-    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, image_url=parent.image_url, icon=parent.icon or parent.media_type)
+    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, parent.uri, image_url=parent.image_url, icon=parent.icon or parent.media_type)
 
 
 def with_headings(items: list[LibItem]) -> list[LibItem]:
     """Search results grouped by type, with a label row (TRACKS, 7) in front of each group."""
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.media_type] = counts.get(item.media_type, 0) + 1
     out: list[LibItem] = []
     for item in items:
         if not out or out[-1].media_type != item.media_type:
-            count = sum(1 for i in items if i.media_type == item.media_type)
+            count = counts[item.media_type]
             out.append(LibItem(FILTER_LABELS.get(item.media_type, item.media_type.upper()), str(count), "heading", item.media_type))
         out.append(item)
     return out
+
+
+def pinned_subtitle(pins: list[dict[str, str]]) -> str:
+    """The Pinned row's second line: ``4 of 9 · Night drive, Saltglass…``."""
+    if not pins:
+        return "Nothing pinned yet · P pins"
+    return f"{len(pins)} of {MAX_PINS} · " + ", ".join(p["title"] for p in pins)
 
 
 def is_pinned(pins: list[dict[str, str]], item: LibItem) -> bool:
@@ -261,7 +298,7 @@ class LibraryScreen:
         if not page.items[index].selectable:  # a header at either end: stay on the nearest row
             index = page.selected
         page.selected = index
-        if index == next((i for i, it in enumerate(page.items) if it.selectable), 0):
+        if index == page.first_row:
             page.top = 0  # back at the first row: show the header above it
         page.top = fit_top(page.items, page.selected, page.top, list_height(page))
         self._state.touch()
@@ -392,7 +429,7 @@ class LibraryScreen:
         if page.generation != gen:
             return
         first = not page.items
-        if first and page.source == "item" and page.parent is not None and page.parent.media_type in ("album", "playlist"):
+        if first and page.is_tracklist and page.parent is not None:
             items = [detail_header(page.parent), *items]
         page.items.extend(items)
         if first:
