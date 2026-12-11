@@ -6,27 +6,147 @@ version number and wakes the render loop, so nothing is drawn unless something
 changed.
 
 Two sources feed it: Sendspin (this device as a speaker: audio, now playing,
-its own volume) and the Music Assistant API (login and connection state now;
-rooms, library, queues and sound settings later).
+its own volume) and the Music Assistant API (every room; library, queues and
+sound settings later). The *active room* decides which one Now Playing and the
+transport keys follow.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from PIL import Image
 
-View = Literal["now"]
+View = Literal["rooms", "library", "now", "queue", "sound"]
 MAStatus = Literal["starting", "waiting", "connected", "pairing", "offline", "error"]
 APIStatus = Literal["off", "connecting", "login", "connected", "offline", "error"]
 Playback = Literal["playing", "paused", "stopped"]
 Repeat = Literal["off", "one", "all"]
 
-VIEWS: tuple[View, ...] = ("now",)
+# Carousel order: pick where, pick what, watch it, adjust the queue, adjust the sound.
+VIEWS: tuple[View, ...] = ("rooms", "library", "now", "queue", "sound")
+TAB_LABELS: dict[str, str] = {"rooms": "RMS", "library": "LIB", "now": "NOW", "queue": "QUE", "sound": "SND"}
+VIEW_TITLES: dict[str, str] = {"rooms": "ROOMS", "library": "LIBRARY", "now": "NOW PLAYING", "queue": "QUEUE", "sound": "SOUND"}
+LIST_VIEWS = frozenset({"rooms", "library", "queue", "sound"})
+TOAST_S = 2.0
+ART_PX = 120  # covers of other rooms, fetched from Music Assistant's image proxy
+
+
+def view_step(view: str, step: int) -> View:
+    """The screen ``step`` places left (-1) or right (+1) of ``view``, wrapping."""
+    i = VIEWS.index(view) if view in VIEWS else VIEWS.index("now")
+    return VIEWS[(i + step) % len(VIEWS)]
+
+
+@dataclass
+class Room:
+    """One Music Assistant player or group, as Now Playing, routing and (later) the Rooms screen need it."""
+
+    player_id: str
+    name: str
+    is_group_player: bool = False  # a dedicated group player (MA "group" type)
+    available: bool = True
+    playback: Playback = "stopped"
+    volume: int | None = None
+    muted: bool = False
+    group_volume: int | None = None
+    group_muted: bool = False
+    members: list[str] = field(default_factory=list)  # group members, or players synced to this leader
+    synced_to: str | None = None  # the leader this player follows
+    queue_id: str | None = None
+    title: str | None = None
+    artist: str | None = None
+    image_url: str | None = None
+    duration_ms: int = 0
+    elapsed_ms: int = 0
+    elapsed_at: float = 0.0  # time.monotonic() when elapsed_ms was valid
+    shuffle: bool = False
+    repeat: Repeat = "off"
+
+    @property
+    def is_group(self) -> bool:
+        return self.is_group_player or any(m != self.player_id for m in self.members)
+
+    @property
+    def uses_group_volume(self) -> bool:
+        return self.is_group and self.group_volume is not None
+
+    @property
+    def effective_volume(self) -> int:
+        return (self.group_volume if self.uses_group_volume else self.volume) or 0
+
+    @property
+    def effective_muted(self) -> bool:
+        return self.group_muted if self.uses_group_volume else self.muted
+
+    def position_ms(self, now: float | None = None) -> int:
+        now = time.monotonic() if now is None else now
+        pos = self.elapsed_ms
+        if self.playback == "playing":
+            pos += int((now - self.elapsed_at) * 1000)
+        if self.duration_ms > 0:
+            pos = min(pos, self.duration_ms)
+        return max(0, pos)
+
+
+@dataclass(frozen=True)
+class NowPlaying:
+    """What Now Playing shows, from Sendspin (this device) or the API (another room)."""
+
+    title: str | None
+    artist: str | None
+    playback: Playback
+    position_ms: int
+    duration_ms: int
+    volume: int
+    muted: bool
+    shuffle: bool
+    repeat: Repeat
+    room: str  # active room label, e.g. "Living room + 2"
+    room_icon: str  # speaker | cast | group
+    art: Image.Image | None
+    art_key: tuple  # changes when the art changes (render caches)
+    remote: bool  # another room, controlled over the API
+
+
+class ImageCache:
+    """Small LRU of covers fetched from Music Assistant, keyed by (url, size).
+
+    The UI asks with :meth:`get`; a miss is queued in ``wanted`` and the API
+    task fetches it, then calls :meth:`put`.
+    """
+
+    def __init__(self, capacity: int = 24) -> None:
+        self._images: OrderedDict[tuple[str, int], Image.Image | None] = OrderedDict()
+        self.wanted: OrderedDict[tuple[str, int], None] = OrderedDict()
+        self.capacity = capacity
+        self.event = asyncio.Event()
+
+    def get(self, url: str | None, size: int) -> Image.Image | None:
+        if not url:
+            return None
+        key = (url, size)
+        if key in self._images:
+            self._images.move_to_end(key)
+            return self._images[key]
+        if key not in self.wanted:
+            self.wanted[key] = None
+            while len(self.wanted) > 8:
+                self.wanted.popitem(last=False)
+            self.event.set()
+        return None
+
+    def put(self, url: str, size: int, image: Image.Image | None) -> None:
+        self._images[(url, size)] = image
+        self._images.move_to_end((url, size))
+        self.wanted.pop((url, size), None)
+        while len(self._images) > self.capacity:
+            self._images.popitem(last=False)
 
 
 @dataclass
@@ -79,6 +199,8 @@ class AppState:
     view: View = "now"
     help_open: bool = False
     dimmed: bool = False
+    toast: str | None = None
+    toast_until: float = 0.0
 
     # Music Assistant / Sendspin
     player_name: str = "SpinZero"
@@ -109,6 +231,9 @@ class AppState:
     api_status: APIStatus = "off"
     api_error: str | None = None
     login: LoginForm = field(default_factory=LoginForm)
+    rooms: dict[str, Room] = field(default_factory=dict)  # player_id -> Room, from the API
+    active_player_id: str | None = None  # None = this device
+    images: ImageCache = field(default_factory=ImageCache, repr=False)
 
     # device
     wifi: bool | None = None  # None = unknown, False = no network link
@@ -166,9 +291,101 @@ class AppState:
             pos = min(pos, self.duration_ms)
         return max(0, pos)
 
+    def show_toast(self, text: str, seconds: float = TOAST_S) -> None:
+        self.update(toast=text, toast_until=time.monotonic() + seconds)
+
+    def toast_text(self, now: float) -> str | None:
+        return self.toast if self.toast and now < self.toast_until else None
+
     @property
     def has_track(self) -> bool:
-        return bool(self.title)
+        return bool(self.now_playing().title)
+
+    @property
+    def api_ready(self) -> bool:
+        return self.api_status == "connected"
+
+    # -- the active room ---------------------------------------------------
+
+    @property
+    def active_is_self(self) -> bool:
+        """True when Now Playing and the keys follow this device (Sendspin).
+
+        Another room is only followed while the API is connected and the room is
+        known; the choice is kept, so it comes back after a reconnect.
+        """
+        pid = self.active_player_id
+        if pid is None or pid == self.self_player_id:
+            return True
+        return not self.api_ready or pid not in self.rooms
+
+    @property
+    def active_room(self) -> Room | None:
+        """The active room's API data (this device's own entry when it is active and known)."""
+        pid = self.self_player_id if self.active_is_self else self.active_player_id
+        return self.rooms.get(pid) if pid else None
+
+    def room_label(self, room: Room) -> str:
+        """``Kitchen``, or ``Living room + 2`` for a leader with two synced players."""
+        others = [m for m in room.members if m != room.player_id and m in self.rooms]
+        if not room.is_group_player and others:
+            return f"{room.name} + {len(others)}"
+        return room.name
+
+    @property
+    def active_label(self) -> str:
+        room = self.active_room
+        if self.active_is_self:
+            if room is not None and room.synced_to in self.rooms:
+                return self.room_label(self.rooms[room.synced_to])
+            return self.group_name or self.player_name
+        assert room is not None
+        return self.room_label(room)
+
+    @property
+    def active_icon(self) -> str:
+        room = self.active_room
+        if room is not None and (room.is_group or (self.active_is_self and room.synced_to in self.rooms)):
+            return "group"
+        return "speaker" if self.active_is_self else "cast"
+
+    def now_playing(self, now: float | None = None) -> NowPlaying:
+        if self.active_is_self:
+            return NowPlaying(
+                title=self.title,
+                artist=self.artist,
+                playback=self.playback,
+                position_ms=self.position_ms(now),
+                duration_ms=self.duration_ms,
+                volume=self.volume,
+                muted=self.muted,
+                shuffle=self.shuffle,
+                repeat=self.repeat,
+                room=self.active_label,
+                room_icon=self.active_icon,
+                art=self.artwork,
+                art_key=("self", self.artwork_version),
+                remote=False,
+            )
+        room = self.active_room
+        assert room is not None
+        art = self.images.get(room.image_url, ART_PX)
+        return NowPlaying(
+            title=room.title,
+            artist=room.artist,
+            playback=room.playback,
+            position_ms=room.position_ms(now),
+            duration_ms=room.duration_ms,
+            volume=room.effective_volume,
+            muted=room.effective_muted,
+            shuffle=room.shuffle,
+            repeat=room.repeat,
+            room=self.active_label,
+            room_icon=self.active_icon,
+            art=art,
+            art_key=("room", room.image_url, art is not None),
+            remote=True,
+        )
 
     @property
     def login_open(self) -> bool:

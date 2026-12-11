@@ -75,6 +75,7 @@ class UIConfig:
     dim_level: int = 15
     seek_step_s: int = 10
     volume_step: int = 5
+    hold_ms: int = 500  # long press of key 5 on list screens
 
 
 @dataclass(frozen=True)
@@ -211,6 +212,7 @@ def _parse_ui(d: dict[str, Any]) -> UIConfig:
         dim_level=_int(d, "dim_level", w, 15, 0, 100),
         seek_step_s=_int(d, "seek_step_s", w, 10, 1, 600),
         volume_step=_int(d, "volume_step", w, 5, 1, 50),
+        hold_ms=_int(d, "hold_ms", w, 500, 200, 2000),
     )
 
 

@@ -18,10 +18,11 @@ from typing import Any
 
 from . import __version__, splash
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
-from .display import Display, FramebufferDisplay, ImageDisplay, PygameDisplay
+from .control import ActiveRoom
+from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
-from .keymap import REPEATABLE, Action, key_char, lookup
-from .state import VIEWS, AppState
+from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
+from .state import AppState, view_step
 from .ui import UI, Renderer
 
 logger = logging.getLogger("spinzero")
@@ -87,8 +88,10 @@ class App:
         self.mock = mock
         self.renderer = Renderer(seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
-        self.ma: Any = None  # Sendspin: this device as a speaker
-        self.remote: Any = None  # Music Assistant API: login and (later) rooms, library, queue, sound
+        self.sendspin: Any = None  # Sendspin: this device as a speaker
+        self.remote: Any = None  # Music Assistant API: login, rooms (later library, queue, sound)
+        self.room: Any = None  # routes transport and volume to the active room
+        self._hold_timer: asyncio.TimerHandle | None = None  # key 5 is down on a screen with a hold action
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
         self._crashes: deque[float] = deque()
@@ -113,14 +116,16 @@ class App:
         if self.mock:
             from .mock import MockMA, MockSendspin
 
-            self.ma = MockSendspin(self.state)
+            self.sendspin = MockSendspin(self.state)
             self.remote = MockMA(self.state)
+            self.room = ActiveRoom(self.state, self.sendspin, self.remote)
             return
         from .ma_client import MAService
         from .sendspin_client import SendspinService
 
-        self.ma = SendspinService(self.config.sendspin, self.state)
+        self.sendspin = SendspinService(self.config.sendspin, self.state)
         self.remote = MAService(self.config.music_assistant, self.state)
+        self.room = ActiveRoom(self.state, self.sendspin, self.remote)
 
     def stop(self) -> None:
         self._stop.set()
@@ -143,7 +148,7 @@ class App:
         specs += [
             ("ui", "ui", self.ui.run),
             ("remote", "music-assistant-api", self.remote.run),
-            ("music", "music", self.ma.run),
+            ("music", "music", self.sendspin.run),
         ]
         for group, name, factory in specs:
             task = asyncio.create_task(self._supervise(name, factory), name=name)
@@ -188,7 +193,7 @@ class App:
                     await asyncio.wait_for(self.remote.shutdown(), max(0.05, min(0.5, deadline - time.monotonic() - 0.5)))
             if group == "music":
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(self.ma.shutdown(), max(0.1, deadline - time.monotonic() - 0.2))
+                    await asyncio.wait_for(self.sendspin.shutdown(), max(0.1, deadline - time.monotonic() - 0.2))
             tasks = self._tasks.get(group, [])
             for task in tasks:
                 task.cancel()
@@ -213,8 +218,11 @@ class App:
     # -- input -----------------------------------------------------------
 
     def on_key(self, event: KeyEvent) -> None:
+        if event.key == "KEY_5" and (event.up or self._hold_timer is not None):
+            self._key5_release(event)
+            return
         if event.up:
-            return  # releases matter only for the long press on list screens (later)
+            return
         self._last_input = time.monotonic()
         if self.state.dimmed:
             # The first key only wakes the screen.
@@ -224,11 +232,45 @@ class App:
         if self.state.login_open and not self.state.help_open and not event.ctrl:
             if self._login_key(event):
                 return
-        action = lookup(event.key, self.state.view, ctrl=event.ctrl)
+        s = self.state
+        if event.key == "KEY_5" and not event.ctrl and not s.help_open and hold_action(s.view) is not None:
+            # Acts on release: a short press is the main action, holding is the second one.
+            if event.repeat:
+                return  # still held after the hold action fired
+            hold_s = self.config.ui.hold_ms / 1000
+            self._hold_timer = asyncio.get_running_loop().call_later(hold_s, self._key5_held, s.view)
+            return
+        action = lookup(event.key, s.view, ctrl=event.ctrl)
         if action is None or (event.repeat and action not in REPEATABLE):
             return
-        logger.debug("Key %s -> %s", event.key, action.value)
+        self._run(action)
+
+    def _run(self, action: Action) -> None:
+        logger.debug("Action %s", action.value)
         asyncio.get_running_loop().create_task(self.dispatch(action))
+
+    def _key5_held(self, view: str) -> None:
+        """Key 5 is still down after ``ui.hold_ms``: the second action fires once, before release."""
+        self._hold_timer = None
+        action = hold_action(view)
+        if action is not None and self.state.view == view:
+            self._run(action)
+
+    def _key5_release(self, event: KeyEvent) -> None:
+        timer, self._hold_timer = self._hold_timer, None
+        if event.repeat:  # auto-repeat while held: the timer decides
+            self._hold_timer = timer
+            return
+        if not event.up:  # a second press without a release (lost event): start over
+            if timer is not None:
+                timer.cancel()
+            return
+        if timer is None:
+            return  # released after the hold action fired, or 5 acted on press
+        timer.cancel()
+        action = lookup("KEY_5", self.state.view)
+        if action is not None:
+            self._run(action)
 
     def on_window_key(self, key: str, ctrl: bool, shift: bool = False, up: bool = False) -> None:
         self.on_key(KeyEvent(key, ctrl=ctrl, shift=shift, up=up))
@@ -267,7 +309,7 @@ class App:
         return True
 
     async def dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
-        s, ma = self.state, self.ma
+        s, room = self.state, self.room
         ui = self.config.ui
         try:
             if s.help_open and action not in (Action.HELP, Action.BACK, Action.VOL_UP, Action.VOL_DOWN, Action.MUTE):
@@ -279,39 +321,44 @@ class App:
                     if s.help_open:
                         s.update(help_open=False)
                     elif s.ma_status == "pairing" and s.pairing_code:
-                        await ma.cancel_pairing()
+                        await self.sendspin.cancel_pairing()
                     elif s.view != "now":
                         s.update(view="now")
                     else:
                         self.stop()
                 case Action.PREV_SCREEN | Action.NEXT_SCREEN:
-                    step = 1 if action is Action.NEXT_SCREEN else -1
-                    s.update(view=VIEWS[(VIEWS.index(s.view) + step) % len(VIEWS)])
+                    s.update(view=view_step(s.view, 1 if action is Action.NEXT_SCREEN else -1))
+                case _ if action in GO_VIEW:
+                    s.update(view=GO_VIEW[action])
+                case Action.SEARCH:
+                    s.update(view="library")  # the search field arrives with the Library screen
                 case Action.PLAY_PAUSE:
-                    await ma.play_pause()
+                    await room.play_pause()
                 case Action.NEXT_TRACK:
-                    await ma.next_track()
+                    await room.next_track()
                 case Action.PREV_TRACK:
-                    await ma.previous_track()
+                    await room.previous_track()
                 case Action.VOL_UP:
-                    await ma.change_volume(ui.volume_step)
+                    await room.change_volume(ui.volume_step)
                 case Action.VOL_DOWN:
-                    await ma.change_volume(-ui.volume_step)
+                    await room.change_volume(-ui.volume_step)
                 case Action.MUTE:
-                    await ma.toggle_mute()
+                    await room.toggle_mute()
                 case Action.SHUFFLE:
-                    await ma.toggle_shuffle()
+                    await room.toggle_shuffle()
                 case Action.REPEAT:
-                    await ma.cycle_repeat()
+                    await room.cycle_repeat()
                 case Action.SEEK_BACK:
-                    await ma.seek_relative(-ui.seek_step_s * 1000)
+                    await room.seek_relative(-ui.seek_step_s * 1000)
                 case Action.SEEK_FWD:
-                    await ma.seek_relative(ui.seek_step_s * 1000)
+                    await room.seek_relative(ui.seek_step_s * 1000)
                 case Action.RECONNECT:
-                    ma.reconnect_now()
+                    self.sendspin.reconnect_now()
                     self.remote.reconnect_now()
                     s.login.dismissed = False
                     s.touch()
+                case Action.SELECT_UP | Action.SELECT_DOWN | Action.SELECT | Action.SELECT_HOLD:
+                    pass  # the list screens fill in from step 4 on
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
 
@@ -349,7 +396,7 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
 
 async def render_screenshots(out_dir: Path) -> list[Path]:
     """Render every screen with mock data into ``out_dir``."""
-    from .mock import MockSendspin
+    from .mock import MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_rooms
 
     out_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
@@ -418,6 +465,35 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.login.server, s.login.username = "192.168.1.99", "sebastian"
     s.login.error = "SERVER NOT FOUND"
     shot("15_login_error", s)
+
+    def remote_base(active: str | None) -> AppState:
+        s = base()
+        MockSendspin(s).load_static(0)
+        s.update(api_status="connected", self_player_id=MOCK_SELF_ID, active_player_id=active)
+        s.rooms = mock_rooms()
+        load_mock_covers(s)
+        return s
+
+    s = remote_base("kitchen")
+    shot("16_remote_kitchen", s)
+
+    s = remote_base("living")
+    shot("17_remote_group_paused", s)
+
+    s = remote_base("bedroom")
+    shot("18_remote_idle", s)
+
+    s = remote_base("kitchen")
+    s.update(view="library")
+    shot("19_list_frame", s)
+
+    s = base()
+    s.update(view="queue", api_status="offline")
+    shot("20_list_not_connected", s)
+
+    s = remote_base(None)
+    s.show_toast("Kitchen is offline · back to This device", seconds=3600)
+    shot("21_toast", s)
 
     img = renderer.render_config_error("sendspin.listen_port", "MUST BE 1 TO 65535", wall=wall)
     path = out_dir / "12_config_error.png"

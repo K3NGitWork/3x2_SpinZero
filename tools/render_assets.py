@@ -46,16 +46,23 @@ ICONS: dict[str, str] = {
     "arrow_right": '<path d="M4 12h15M13 6l6 6-6 6"/>',
     "power": '<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',
     "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "speaker": '<rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6v.5"/>',
+    "group": '<rect x="2" y="5" width="9" height="15" rx="1.5"/><rect x="13" y="5" width="9" height="15" rx="1.5"/>'
+    '<circle cx="6.5" cy="14" r="2"/><circle cx="17.5" cy="14" r="2"/>',
+    "cast": '<path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.5"/>',
+    "arrow_up": '<path d="M12 20V5M6 11l6-6 6 6"/>',
+    "arrow_down": '<path d="M12 4v15M6 13l6 6 6-6"/>',
+    "check": '<path d="M5 12l5 5 9-10"/>',
 }
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "headphones", "shuffle", "repeat")],
-    *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "speaker", "cast", "group", "headphones", "shuffle", "repeat")],
+    *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play", "check")],
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
     *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right")],
-    *[(n, 20, 2.4) for n in ("prev", "next", "vol_down", "vol_up", "vol_mute", "arrow_left", "arrow_right")],
+    *[(n, 20, 2.4) for n in ("prev", "next", "vol_down", "vol_up", "vol_mute", "arrow_left", "arrow_right", "arrow_up", "arrow_down")],
 ]
 
 TURNTABLE = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">

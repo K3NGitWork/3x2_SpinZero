@@ -35,6 +35,7 @@ ui:
   dim_level: 15       # backlight level when dimmed, 0-100
   seek_step_s: 10     # Z / C seek step on Now Playing
   volume_step: 5      # 7 / 8 volume step
+  hold_ms: 500        # hold 5 this long (ms) for the second action on list screens
 
 logging:
   level: INFO

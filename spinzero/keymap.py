@@ -7,8 +7,12 @@ tracking except Ctrl.
 
 Layout (matches the design and the M5 guideline):
 
-- 3 / 9: previous / next screen (edge tabs); Tab: next screen
-- 4 5 6: the main three actions of the screen; 5 is always the main action
+- 3 / 9: previous / next screen (edge tabs, wrapping); Tab: next screen;
+  Fn+1 to Fn+5 (F1 to F5): jump to Rooms, Library, Now Playing, Queue, Sound;
+  "/": search (the Library)
+- 4 5 6: the main three actions of the screen; 5 is always the main action.
+  On list screens 4 / 6 move the selection, 5 acts on release and holding it
+  (``ui.hold_ms``) is the second action (:data:`HOLD`)
 - 7 / 8: volume down / up on every screen
 - F Z X C double as Up Left Down Right without Fn (M5 recommendation)
 """
@@ -34,6 +38,25 @@ class Action(Enum):
     HELP = "help"
     BACK = "back"  # Esc short press
     RECONNECT = "reconnect"
+    SEARCH = "search"
+    GO_ROOMS = "go_rooms"
+    GO_LIBRARY = "go_library"
+    GO_NOW = "go_now"
+    GO_QUEUE = "go_queue"
+    GO_SOUND = "go_sound"
+    SELECT_UP = "select_up"
+    SELECT_DOWN = "select_down"
+    SELECT = "select"  # 5 / Enter on a list
+    SELECT_HOLD = "select_hold"  # hold 5 on a list
+
+
+GO_VIEW: dict[Action, str] = {
+    Action.GO_ROOMS: "rooms",
+    Action.GO_LIBRARY: "library",
+    Action.GO_NOW: "now",
+    Action.GO_QUEUE: "queue",
+    Action.GO_SOUND: "sound",
+}
 
 
 # Keys that act the same on every screen.
@@ -59,8 +82,13 @@ GLOBAL: dict[str, Action] = {
     "KEY_R": Action.REPEAT,
     "KEY_H": Action.HELP,
     "KEY_HELP": Action.HELP,
-    "KEY_F1": Action.HELP,
     "KEY_ESC": Action.BACK,
+    "KEY_SLASH": Action.SEARCH,
+    "KEY_F1": Action.GO_ROOMS,
+    "KEY_F2": Action.GO_LIBRARY,
+    "KEY_F3": Action.GO_NOW,
+    "KEY_F4": Action.GO_QUEUE,
+    "KEY_F5": Action.GO_SOUND,
 }
 
 NOW_PLAYING: dict[str, Action] = {
@@ -78,12 +106,38 @@ NOW_PLAYING: dict[str, Action] = {
     "KEY_X": Action.VOL_DOWN,
 }
 
+# Every list screen (Rooms, Library, Queue, Sound). Screen-specific keys join in later steps.
+LIST: dict[str, Action] = {
+    "KEY_4": Action.SELECT_UP,
+    "KEY_6": Action.SELECT_DOWN,
+    "KEY_UP": Action.SELECT_UP,
+    "KEY_F": Action.SELECT_UP,
+    "KEY_DOWN": Action.SELECT_DOWN,
+    "KEY_X": Action.SELECT_DOWN,
+    "KEY_5": Action.SELECT,
+    "KEY_ENTER": Action.SELECT,
+}
+
+SCREENS: dict[str, dict[str, Action]] = {
+    "now": NOW_PLAYING,
+    "rooms": LIST,
+    "library": LIST,
+    "queue": LIST,
+    "sound": LIST,
+}
+
+# Screens where holding 5 does something (the key bar shows an orange badge on 5).
+# Rooms (move music here), Library (add track to queue) and Queue (pick up) join in steps 4 to 6.
+HOLD: dict[str, Action] = {}
+
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {
     Action.VOL_DOWN,
     Action.VOL_UP,
     Action.SEEK_BACK,
     Action.SEEK_FWD,
+    Action.SELECT_UP,
+    Action.SELECT_DOWN,
 }
 
 
@@ -91,8 +145,12 @@ def lookup(key: str, view: str, *, ctrl: bool = False) -> Action | None:
     """Action for ``key`` on ``view``, or None."""
     if ctrl:
         return Action.RECONNECT if key == "KEY_R" else None
-    screen = NOW_PLAYING
-    return screen.get(key) or GLOBAL.get(key)
+    return SCREENS.get(view, NOW_PLAYING).get(key) or GLOBAL.get(key)
+
+
+def hold_action(view: str) -> Action | None:
+    """What holding 5 does on ``view`` (None: 5 acts on press, as on Now Playing)."""
+    return HOLD.get(view)
 
 
 # Text entry (login fields): evdev key -> (plain, shifted) character.

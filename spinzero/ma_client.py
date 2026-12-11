@@ -1,7 +1,9 @@
 """Music Assistant API client: finding the server, logging in, staying connected.
 
-Sendspin makes SpinZero a speaker; this connection makes it a remote (rooms,
-library, queues and sound settings build on it). It runs beside the Sendspin
+Sendspin makes SpinZero a speaker; this connection makes it a remote: it keeps
+``AppState.rooms`` in step with every Music Assistant player and sends
+transport and volume commands to rooms other than this one (library, queues
+and sound settings build on it later). It runs beside the Sendspin
 client in the same event loop. Playback on this device never depends on it:
 when the API is down, Sendspin keeps playing.
 
@@ -17,15 +19,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import aiohttp
+from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
-from .state import AppState
+from .state import AppState, Room
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +60,7 @@ class MAService:
         self._wake = asyncio.Event()
         self._login_request: tuple[str, str, str] | None = None
         self._connected = False
+        self._base_url = ""  # the server URL in use, for relative image paths
 
     # -- lifecycle -------------------------------------------------------
 
@@ -242,6 +249,7 @@ class MAService:
 
     async def _serve(self, url: str, token: str) -> None:
         from music_assistant_client import MusicAssistantClient
+        from music_assistant_models.enums import EventType
 
         client = MusicAssistantClient(url, self._session, token=token)
         await asyncio.wait_for(client.connect(), CONNECT_TIMEOUT_S)
@@ -257,13 +265,29 @@ class MAService:
             if waiter not in done:
                 raise TimeoutError("no initial state from Music Assistant")
             self._connected = True
+            self._base_url = url
             self._remember(url, token)
             info = client.server_info
             logger.info("Music Assistant API connected: %s", getattr(info, "server_version", "?"))
             self._state.login.hide_server()
+            unsubscribe = [
+                client.subscribe(self._on_change, (EventType.PLAYER_ADDED, EventType.PLAYER_UPDATED, EventType.PLAYER_REMOVED)),
+                client.subscribe(self._on_change, (EventType.QUEUE_ADDED, EventType.QUEUE_UPDATED, EventType.QUEUE_TIME_UPDATED)),
+            ]
             self._state.update(api_status="connected", api_error=None)
-            await listen
+            self._sync_rooms()
+            images = asyncio.create_task(self._fetch_images())
+            try:
+                await listen
+            finally:
+                images.cancel()
+                for unsub in unsubscribe:
+                    with contextlib.suppress(Exception):
+                        unsub()
         finally:
+            if self._state.rooms:
+                self._state.rooms = {}  # the active room falls back to this device until we are back
+                self._state.touch()
             waiter.cancel()
             if not listen.done():
                 listen.cancel()
@@ -283,3 +307,208 @@ class MAService:
             return
         if stored.url != url or stored.token != keep_token:
             self._store.save(StoredLogin(url=url, token=keep_token, username=stored.username))
+
+    # -- rooms -------------------------------------------------------------
+
+    def _on_change(self, _event: Any) -> None:
+        self._sync_rooms()
+
+    def _sync_rooms(self) -> None:
+        client = self._client
+        if client is None:
+            return
+        queues = {q.queue_id: q for q in client.player_queues.player_queues}
+        rooms: dict[str, Room] = {}
+        for player in client.players.players:
+            room = room_from_player(player, queues, self._absolute)
+            if room is not None:
+                rooms[room.player_id] = room
+        self._state.rooms = rooms
+        self._check_active_room()
+        self._state.touch()
+
+    def _check_active_room(self) -> None:
+        """An active room that left or went offline falls back to this device, with a toast."""
+        s = self._state
+        pid = s.active_player_id
+        if pid is None or pid == s.self_player_id:
+            return
+        room = s.rooms.get(pid)
+        if room is not None and room.available:
+            return
+        s.active_player_id = None
+        s.show_toast(f"{room.name if room else 'Room'} is offline · back to This device")
+
+    def _absolute(self, url: str | None) -> str | None:
+        if not url:
+            return None
+        if url.startswith("/"):
+            return self._base_url.rstrip("/") + url
+        return url
+
+    async def _fetch_images(self) -> None:
+        """Fetch covers the UI asked for (other rooms' art), one at a time."""
+        cache = self._state.images
+        while True:
+            await cache.event.wait()
+            cache.event.clear()
+            while cache.wanted:
+                url, size = next(reversed(cache.wanted))  # newest first: what is on screen now
+                cache.put(url, size, await self._fetch_image(url, size))
+                self._state.touch()
+
+    async def _fetch_image(self, url: str, size: int) -> Image.Image | None:
+        if self._session is None:
+            return None
+        try:
+            async with self._session.get(with_size(url, size), timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.read()
+        except (aiohttp.ClientError, OSError, TimeoutError) as exc:
+            logger.debug("Cover %s failed: %s", url, exc)
+            return None
+        return await asyncio.to_thread(decode_image, data, size)
+
+    # -- commands for other rooms -------------------------------------------
+
+    def _queue_id(self, player_id: str) -> str:
+        """The queue that plays in ``player_id`` (its leader's, when it is synced)."""
+        rooms = self._state.rooms
+        room = rooms.get(player_id)
+        if room is not None and room.synced_to in rooms:
+            leader = rooms[room.synced_to]
+            return leader.queue_id or leader.player_id
+        return (room.queue_id if room else None) or player_id
+
+    async def _call(self, name: str, *args: Any) -> None:
+        """Send a command; a refused one is logged, never raised into the key handler."""
+        from music_assistant_client.exceptions import MusicAssistantClientException
+        from music_assistant_models.errors import MusicAssistantError
+
+        client = self._client
+        if client is None:
+            self._state.show_toast("Not connected to Music Assistant")
+            return
+        target, method = name.split(".")
+        try:
+            await getattr(getattr(client, target), method)(*args)
+        except (MusicAssistantError, MusicAssistantClientException, aiohttp.ClientError, OSError) as exc:
+            logger.warning("Music Assistant refused %s: %s", name, exc)
+            self._state.show_toast("Music Assistant refused that")
+
+    async def play_pause(self, player_id: str) -> None:
+        await self._call("player_queues.play_pause", self._queue_id(player_id))
+
+    async def next_track(self, player_id: str) -> None:
+        await self._call("player_queues.next", self._queue_id(player_id))
+
+    async def previous_track(self, player_id: str) -> None:
+        await self._call("player_queues.previous", self._queue_id(player_id))
+
+    async def set_volume(self, player_id: str, volume: int) -> None:
+        room = self._state.rooms.get(player_id)
+        if room is not None and room.uses_group_volume:
+            room.group_volume = volume  # optimistic; the next player event confirms
+            self._state.touch()
+            await self._call("players.group_volume", player_id, volume)
+            return
+        if room is not None:
+            room.volume, room.muted = volume, False
+            self._state.touch()
+        await self._call("players.volume_set", player_id, volume)
+
+    async def set_mute(self, player_id: str, muted: bool) -> None:
+        room = self._state.rooms.get(player_id)
+        if room is not None and room.uses_group_volume:
+            await self._call("players.group_volume_mute", player_id, muted)
+        else:
+            await self._call("players.volume_mute", player_id, muted)
+
+    async def set_shuffle(self, player_id: str, enabled: bool) -> None:
+        await self._call("player_queues.shuffle", self._queue_id(player_id), enabled)
+
+    async def set_repeat(self, player_id: str, mode: str) -> None:
+        from music_assistant_models.enums import RepeatMode
+
+        await self._call("player_queues.repeat", self._queue_id(player_id), RepeatMode(mode))
+
+    async def seek(self, player_id: str, position_ms: int) -> None:
+        await self._call("player_queues.seek", self._queue_id(player_id), position_ms // 1000)
+
+
+# ---------------------------------------------------------------------------
+# helpers (pure, tested without a server)
+
+
+def with_size(url: str, size: int) -> str:
+    """Ask Music Assistant's image proxy for a thumbnail of ``size`` px."""
+    parts = urlparse(url)
+    if "imageproxy" not in parts.path:
+        return url
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "size"]
+    query.append(("size", str(size)))
+    return urlunparse(parts._replace(query=urlencode(query)))
+
+
+def decode_image(data: bytes, size: int) -> Image.Image | None:
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (UnidentifiedImageError, OSError):
+        return None
+    img = img.convert("RGB")
+    w, h = img.size
+    side = min(w, h)
+    img = img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+    return img.resize((size, size), Image.LANCZOS) if size and side != size else img
+
+
+def _enum(value: Any) -> str:
+    return str(getattr(value, "value", value) or "")
+
+
+def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[str | None], str | None]) -> Room | None:
+    """A Room from a Music Assistant Player (None for players the UI should not list)."""
+    ptype = _enum(getattr(player, "type", "player"))
+    if not getattr(player, "enabled", True) or getattr(player, "hide_in_ui", False) or ptype in ("protocol", "display"):
+        return None
+    media = getattr(player, "current_media", None)
+    queue_id = getattr(media, "source_id", None) or getattr(player, "active_source", None) or player.player_id
+    queue = queues.get(queue_id) or queues.get(player.player_id)
+    state = _enum(getattr(player, "playback_state", "idle"))
+    playback = {"playing": "playing", "paused": "paused"}.get(state, "stopped")
+    if queue is not None and getattr(queue, "active", False):
+        elapsed, updated = queue.elapsed_time, queue.elapsed_time_last_updated
+    elif media is not None and getattr(media, "elapsed_time", None) is not None:
+        elapsed, updated = media.elapsed_time, getattr(media, "elapsed_time_last_updated", None)
+    else:
+        elapsed, updated = getattr(player, "elapsed_time", None) or 0, getattr(player, "elapsed_time_last_updated", None)
+    elapsed_ms = int(float(elapsed or 0) * 1000)
+    if playback == "playing" and updated:
+        elapsed_ms += int(max(0.0, time.time() - float(updated)) * 1000)
+    current = getattr(queue, "current_item", None) if queue is not None else None
+    title = getattr(media, "title", None) or (getattr(current, "name", None) if current is not None else None)
+    repeat = _enum(getattr(queue, "repeat_mode", "off")) if queue is not None else "off"
+    return Room(
+        player_id=player.player_id,
+        name=str(player.name),
+        is_group_player=ptype == "group",
+        available=bool(getattr(player, "available", True)),
+        playback=playback,  # type: ignore[arg-type]
+        volume=getattr(player, "volume_level", None),
+        muted=bool(getattr(player, "volume_muted", False)),
+        group_volume=getattr(player, "group_volume", None),
+        group_muted=bool(getattr(player, "group_volume_muted", False)),
+        members=list(getattr(player, "group_members", None) or []),
+        synced_to=getattr(player, "synced_to", None),
+        queue_id=queue.queue_id if queue is not None else None,
+        title=title,
+        artist=getattr(media, "artist", None),
+        image_url=absolute(getattr(media, "image_url", None)),
+        duration_ms=int(float(getattr(media, "duration", None) or 0) * 1000),
+        elapsed_ms=elapsed_ms,
+        elapsed_at=time.monotonic(),
+        shuffle=bool(getattr(queue, "shuffle_enabled", False)) if queue is not None else False,
+        repeat=repeat if repeat in ("off", "one", "all") else "off",  # type: ignore[arg-type]
+    )

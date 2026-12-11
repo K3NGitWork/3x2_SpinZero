@@ -25,6 +25,8 @@ ORANGE = (0xFF, 0x5A, 0x00)
 BLUE = (0x5B, 0x7F, 0xFF)
 GREEN = (0x2F, 0xD4, 0x7F)
 RED = (0xFF, 0x45, 0x60)
+TOAST_BG = (0x26, 0x26, 0x26)
+WARM = (0x2A, 0x1A, 0x10)  # row background of the active room / playing track
 
 Color = tuple[int, int, int]
 
@@ -88,6 +90,14 @@ class Canvas:
     def __init__(self, width: int = WIDTH, height: int = HEIGHT) -> None:
         self.image = Image.new("RGB", (width, height), BG)
         self.draw = ImageDraw.Draw(self.image)
+
+    @classmethod
+    def wrap(cls, image: Image.Image) -> Canvas:
+        """Draw on an existing frame."""
+        c = cls.__new__(cls)
+        c.image = image
+        c.draw = ImageDraw.Draw(image)
+        return c
 
     # -- shapes -----------------------------------------------------------
 

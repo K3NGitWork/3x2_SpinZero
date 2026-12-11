@@ -12,7 +12,7 @@ import time
 
 from PIL import Image, ImageDraw
 
-from .state import AppState
+from .state import ART_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
 
@@ -127,8 +127,33 @@ class MockSendspin:
         s.update(progress_ms=pos, progress_at=time.monotonic())
 
 
+MOCK_SELF_ID = "spinzero-mock"
+
+
+def mock_rooms() -> dict[str, Room]:
+    """Five rooms: this device, a playing kitchen, a synced pair, an idle and an offline room."""
+    now = time.monotonic()
+    title, artist, _album, duration, _colors = TRACKS[1]
+    rooms = [
+        Room(MOCK_SELF_ID, "SpinZero", volume=60),
+        Room("kitchen", "Kitchen", playback="playing", volume=35, queue_id="kitchen", title=title, artist=artist,
+             image_url="mock://1", duration_ms=duration, elapsed_ms=95_000, elapsed_at=now, shuffle=True),
+        Room("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
+             title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now),
+        Room("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
+        Room("bedroom", "Bedroom", volume=20),
+        Room("office", "Office", available=False),
+    ]
+    return {r.player_id: r for r in rooms}
+
+
+def load_mock_covers(state: AppState) -> None:
+    for i, (*_, colors) in enumerate(TRACKS):
+        state.images.put(f"mock://{i}", ART_PX, make_artwork(*colors, size=ART_PX))
+
+
 class MockMA:
-    """Pretends to be the Music Assistant API: connects after a short delay."""
+    """Pretends to be the Music Assistant API: connects after a short delay, then serves five rooms."""
 
     def __init__(self, state: AppState, *, startup_delay_s: float = 1.0) -> None:
         self._state = state
@@ -136,13 +161,16 @@ class MockMA:
         self._wake = asyncio.Event()
 
     async def run(self) -> None:
-        self._state.update(api_status="connecting", server_host="192.168.1.20")
+        s = self._state
+        s.update(api_status="connecting", server_host="192.168.1.20", self_player_id=MOCK_SELF_ID)
         await asyncio.sleep(self._delay)
-        self._state.update(api_status="connected", api_error=None)
+        load_mock_covers(s)
+        s.rooms = mock_rooms()
+        s.update(api_status="connected", api_error=None)
         while True:
             await self._wake.wait()
             self._wake.clear()
-            self._state.update(api_status="connected", api_error=None)
+            s.update(api_status="connected", api_error=None)
 
     def submit_login(self, server: str, username: str, password: str) -> None:
         self._state.login.busy = False
@@ -153,3 +181,58 @@ class MockMA:
 
     async def shutdown(self) -> None:
         return None
+
+    # -- commands for other rooms (same signatures as MAService) --------------
+
+    def _room(self, player_id: str) -> Room:
+        return self._state.rooms[player_id]
+
+    async def play_pause(self, player_id: str) -> None:
+        room = self._room(player_id)
+        room.elapsed_ms, room.elapsed_at = room.position_ms(), time.monotonic()
+        room.playback = "paused" if room.playback == "playing" else "playing"
+        self._state.touch()
+
+    async def _skip(self, player_id: str, step: int) -> None:
+        room = self._room(player_id)
+        index = next((i for i, t in enumerate(TRACKS) if t[0] == room.title), -1)
+        title, artist, _album, duration, _colors = TRACKS[(index + step) % len(TRACKS)]
+        room.title, room.artist, room.duration_ms = title, artist, duration
+        room.image_url = f"mock://{(index + step) % len(TRACKS)}"
+        room.elapsed_ms, room.elapsed_at = 0, time.monotonic()
+        self._state.touch()
+
+    async def next_track(self, player_id: str) -> None:
+        await self._skip(player_id, 1)
+
+    async def previous_track(self, player_id: str) -> None:
+        await self._skip(player_id, -1)
+
+    async def set_volume(self, player_id: str, volume: int) -> None:
+        room = self._room(player_id)
+        if room.uses_group_volume:
+            room.group_volume = volume
+        else:
+            room.volume, room.muted = volume, False
+        self._state.touch()
+
+    async def set_mute(self, player_id: str, muted: bool) -> None:
+        room = self._room(player_id)
+        if room.uses_group_volume:
+            room.group_muted = muted
+        else:
+            room.muted = muted
+        self._state.touch()
+
+    async def set_shuffle(self, player_id: str, enabled: bool) -> None:
+        self._room(player_id).shuffle = enabled
+        self._state.touch()
+
+    async def set_repeat(self, player_id: str, mode: str) -> None:
+        self._room(player_id).repeat = mode  # type: ignore[assignment]
+        self._state.touch()
+
+    async def seek(self, player_id: str, position_ms: int) -> None:
+        room = self._room(player_id)
+        room.elapsed_ms, room.elapsed_at = position_ms, time.monotonic()
+        self._state.touch()

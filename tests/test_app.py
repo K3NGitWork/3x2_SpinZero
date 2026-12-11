@@ -20,7 +20,7 @@ async def _run(script):
     app = App(cfg, display, mock=True)
     runner = asyncio.create_task(app.run())
     await asyncio.sleep(0.05)
-    app.ma._delay = 0  # noqa: SLF001
+    app.sendspin._delay = 0  # noqa: SLF001
     await script(app)
     app.stop()
     await asyncio.wait_for(runner, 5)
@@ -57,7 +57,7 @@ def test_esc_on_now_playing_quits():
 
 def test_screenshots(tmp_path: Path):
     paths = asyncio.run(render_screenshots(tmp_path))
-    assert len(paths) == 11
+    assert len(paths) == 17
     assert all(p.stat().st_size > 1000 for p in paths)
 
 

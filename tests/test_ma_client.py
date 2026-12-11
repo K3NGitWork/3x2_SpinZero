@@ -4,9 +4,9 @@ import asyncio
 import json
 import stat
 
+from spinzero.config import normalize_ma_url as normalize_url
 from spinzero.config import parse_config
 from spinzero.ma_auth import StoredLogin, TokenStore
-from spinzero.config import normalize_ma_url as normalize_url
 from spinzero.ma_client import MAService
 from spinzero.state import AppState
 

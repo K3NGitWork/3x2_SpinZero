@@ -8,7 +8,6 @@ display only if it differs from the last one.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -16,8 +15,9 @@ from dataclasses import dataclass, field
 from PIL import Image
 
 from . import render as r
-from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, Canvas, ellipsize, font
-from .state import AppState, format_time
+from .keymap import hold_action
+from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, TOAST_BG, Canvas, ellipsize, font
+from .state import TAB_LABELS, VIEW_TITLES, AppState, NowPlaying, format_time, view_step
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,8 @@ MARQUEE_SPEED = 30.0  # px/s
 MARQUEE_PAUSE_S = 2.0
 TITLE_X, TITLE_W = 120, 192
 CONFIG_PATH_TEXT = "~/.config/SpinZero/config.yaml"
+ROOM_MAX_W = 78  # about 10 characters of the active room in the status bar
+TOAST_Y = 112
 
 
 @dataclass
@@ -41,6 +43,7 @@ class KeySlot:
     color: tuple[int, int, int]
     ring: bool = False  # key 5's circled main action
     px: int = 20
+    badge: bool = False  # orange dot: holding this key does something too
 
 
 @dataclass
@@ -59,7 +62,7 @@ class Renderer:
     def __init__(self, seek_step_s: int = 10) -> None:
         self._anim = _Anim()
         self._seek_step_s = seek_step_s
-        self._art_cache: tuple[int, Image.Image | None] = (-1, None)
+        self._art_cache: tuple[tuple, Image.Image | None] = ((), None)
         # Fast path while playing: the frame minus the turntable is reused until
         # something in it changes, and only the spinning turntable is redrawn.
         self._rest: tuple[tuple, Image.Image] | None = None
@@ -79,36 +82,46 @@ class Renderer:
             self._pairing(c, s, wall, now)
         elif s.login_open:
             self._login(c, s, wall, now)
-        elif s.has_track:
-            return self._now_playing_frame(s, wall, now)
+        elif s.view != "now":
+            self._list_screen(c, s, wall, now)
         else:
-            self._now_playing(c, s, wall, now)
+            np = s.now_playing(now)
+            if np.title:
+                frame = self._now_playing_frame(s, np, wall, now)
+                self._toast(frame, s, now)
+                return frame
+            self._now_playing(c, s, np, wall, now)
+        self._toast(c.image, s, now)
         return c.image
 
-    def _now_playing_frame(self, s: AppState, wall: time.struct_time, now: float) -> Image.Image:
+    def _now_playing_frame(self, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> Image.Image:
         """Now Playing with a track: reuse the static part, redraw only the turntable."""
-        playing = s.playback == "playing"
-        stack = self._turntable_stack(s, playing, now)
-        key = self._rest_key(s, wall, now)
+        playing = np.playback == "playing"
+        stack = self._turntable_stack(np, playing, now)
+        key = self._rest_key(s, np, wall, now)
         if key is not None and self._rest is not None and self._rest[0] == key:
             frame = self._rest[1].copy()
             if playing:
                 self.animating = True
         else:
             c = Canvas()
-            self._now_playing(c, s, wall, now)
+            self._now_playing(c, s, np, wall, now)
             frame = c.image
             self._rest = (key, frame.copy()) if key is not None else None
         frame.paste(stack, (STACK_X, STACK_Y))
         return frame
 
-    def _rest_key(self, s: AppState, wall: time.struct_time, now: float) -> tuple | None:
+    def _rest_key(self, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> tuple | None:
         """What the non-turntable part depends on, or None while it animates by itself."""
-        if font("sans", 14).getlength(s.title or "") > TITLE_W:
+        if font("sans", 14).getlength(np.title or "") > TITLE_W:
             return None  # marquee
-        if s.ma_status in ("offline", "waiting") or s.wifi is False:
+        if self._reconnecting(s, np):
             return None  # RECONNECTING dots
-        return (s.version, s.position_ms(now) // 1000, wall.tm_hour, wall.tm_min)
+        return (s.version, np.position_ms // 1000, wall.tm_hour, wall.tm_min, np.art_key)
+
+    @staticmethod
+    def _reconnecting(s: AppState, np: NowPlaying) -> bool:
+        return not np.remote and (s.ma_status in ("offline", "waiting") or s.wifi is False)
 
     def render_config_error(self, field_name: str, message: str, wall: time.struct_time | None = None) -> Image.Image:
         wall = time.localtime() if wall is None else wall
@@ -134,20 +147,21 @@ class Renderer:
         self.animating = True
         return int((now - self._anim.dots_epoch) / period) % steps + 1
 
-    def _status_bar(self, c: Canvas, s: AppState, label: str, page: int, wall: time.struct_time) -> None:
-        # left: page dots + label
-        for i in range(2):
-            x = 8 + i * 7
-            if i == page:
-                c.rect(x, 6, 5, 5, FG)
-            else:
-                c.outline(x, 6, 5, 5, DIMMER)
+    def _status_bar(self, c: Canvas, s: AppState, label: str, wall: time.struct_time) -> None:
+        """Screen title, then the active room (icon + name), then the status icons and clock."""
+        mono = font("mono", 12)
+        right_edge = self._status_right(c, s, wall) - 8
         if s.api_status == "error" and s.api_error:
             # Why the Music Assistant remote is not connected (the player itself may be fine).
-            c.text(23, 0, ellipsize(s.api_error, font("mono", 12), 150), font("mono", 12), RED, line_height=16, spacing=0.5)
-        else:
-            c.text(23, 0, label, font("mono", 12), DIM, line_height=16, spacing=1)
-        self._status_right(c, s, wall)
+            c.text(8, 0, ellipsize(s.api_error, mono, right_edge - 8), mono, RED, line_height=16, spacing=0.5)
+            return
+        x = c.text(8, 0, label, mono, DIM, line_height=16, spacing=1) + 8
+        room_w = min(ROOM_MAX_W, right_edge - x - 15)
+        if room_w >= 24:
+            remote = not s.active_is_self
+            col = ORANGE if remote else DIM
+            c.icon(s.active_icon, 11, col, x + 5.5, 8)
+            c.text(x + 15, 0, ellipsize(s.active_label, font("sans", 12), room_w), font("sans", 12), FG if remote else DIM, line_height=16)
 
     def _status_simple(self, c: Canvas, label: str, wall: time.struct_time, *, icons: bool, s: AppState | None = None) -> None:
         c.text(8, 0, label, font("mono", 12), DIM, line_height=16, spacing=1)
@@ -156,7 +170,8 @@ class Renderer:
         else:
             c.text(312, 0, time.strftime("%H:%M", wall), font("mono", 12), FG, line_height=16, anchor="r")
 
-    def _status_right(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
+    def _status_right(self, c: Canvas, s: AppState, wall: time.struct_time) -> float:
+        """Draws the right-hand icons and clock; returns where they start."""
         mono = font("mono", 12)
         clock = time.strftime("%H:%M", wall)
         c.text(312, 0, clock, mono, FG, line_height=16, anchor="r")
@@ -195,6 +210,7 @@ class Renderer:
             "pairing": ("ma_dashed", ORANGE),
         }.get(s.ma_status, ("ma_dashed", RED))
         c.icon(ma[0], 11, ma[1], x + 5.5, 8)
+        return x
 
     def _edge_tabs(self, c: Canvas, left_label: str, right_label: str) -> None:
         mono10 = font("mono", 10)
@@ -213,6 +229,8 @@ class Renderer:
             if slot.ring:
                 c.ring(x - 11, KEY_BAR_TOP + 5, 22, slot.color, width=2)
                 c.icon(slot.icon, 12, slot.color, x, cy)
+                if slot.badge:
+                    c.ring(x + 6, KEY_BAR_TOP + 2, 7, ORANGE, width=1, fill=ORANGE)
             else:
                 c.icon(slot.icon, slot.px, slot.color, x, cy)
             c.rect(x, KEY_BAR_TOP + 29, 1, 5, slot.color if slot.color != GRID else GRID)
@@ -226,63 +244,77 @@ class Renderer:
             x = c.text(x, KEY_BAR_TOP + 10, k, mono, kc, line_height=15, spacing=1) + 1
             x = c.text(x, KEY_BAR_TOP + 10, d, mono, DIM, line_height=15, spacing=1) + 20
 
-    def _tabs(self) -> tuple[str, str]:
-        return ("NOW", "NOW")
+    @staticmethod
+    def _tabs(s: AppState) -> tuple[str, str]:
+        """Edge tab labels: the screens left and right of this one."""
+        return TAB_LABELS[view_step(s.view, -1)], TAB_LABELS[view_step(s.view, 1)]
+
+    def _toast(self, img: Image.Image, s: AppState, now: float) -> None:
+        """A one-line message above the bottom bar for about 2 s; keys keep working."""
+        text = s.toast_text(now)
+        if text is None:
+            return
+        c = Canvas.wrap(img)
+        sans = font("sans", 12)
+        w = min(296, c.text_width(text, sans) + 20)
+        x = round(160 - w / 2)
+        c.rect(x, TOAST_Y, w, 20, TOAST_BG)
+        c.rect(x, TOAST_Y, 2, 20, ORANGE)
+        c.text(160, TOAST_Y + 3, ellipsize(text, sans, w - 20), sans, FG, line_height=15, anchor="m")
 
     # -- Now Playing --------------------------------------------------------
 
-    def _now_playing(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
-        self._status_bar(c, s, "NOW PLAYING", 0, wall)
-        if s.ma_status in ("waiting", "starting", "error", "offline") and not s.has_track:
+    def _now_playing(self, c: Canvas, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> None:
+        self._status_bar(c, s, VIEW_TITLES["now"], wall)
+        if not np.remote and s.ma_status in ("waiting", "starting", "error", "offline") and not np.title:
             self._waiting(c, s, now)
             return
-        if not s.has_track:
-            self._idle(c, s, wall)
+        if not np.title:
+            self._idle(c, s, np, wall)
             return
-        playing = s.playback == "playing"
+        playing = np.playback == "playing"
         # The turntable layers at (10,25)-(108,121) are pasted on top by _now_playing_frame.
 
         # title (marquee) and artist + shuffle/repeat
         sans14 = font("sans", 14)
-        self._title(c, s.title or "", sans14, now)
+        self._title(c, np.title or "", sans14, now)
         sans12 = font("sans", 12)
         artist_w = TITLE_W - (11 + 6 + 11 + 6)
-        c.text(TITLE_X, 40, ellipsize(s.artist or "", sans12, artist_w), sans12, DIM, line_height=15)
-        c.icon("shuffle", 11, FG if s.shuffle else REPEAT_OFF, 312 - 11 - 6 - 5.5, 47.5)
-        c.icon("repeat", 11, FG if s.repeat != "off" else REPEAT_OFF, 312 - 5.5, 47.5)
-        if s.repeat == "one":
+        c.text(TITLE_X, 40, ellipsize(np.artist or "", sans12, artist_w), sans12, DIM, line_height=15)
+        c.icon("shuffle", 11, FG if np.shuffle else REPEAT_OFF, 312 - 11 - 6 - 5.5, 47.5)
+        c.icon("repeat", 11, FG if np.repeat != "off" else REPEAT_OFF, 312 - 5.5, 47.5)
+        if np.repeat == "one":
             c.rect(312 - 2, 51, 2, 2, ORANGE)
 
         # big numerals: position and volume
         num = font("mono_light", 34)
-        pos = s.position_ms(now)
+        pos = np.position_ms
         c.text(TITLE_X, 61, format_time(pos), num, FG, line_height=36)
-        vol_text = str(s.volume)
+        vol_text = str(np.volume)
         right = 312
         vol_w = c.text_width(vol_text, num)
-        c.text(right, 61, vol_text, num, DIMMER if s.muted else GREEN, line_height=36, anchor="r")
-        c.text(right - vol_w - 4, 77, "MUTE" if s.muted else "VOL", font("mono", 12), RED if s.muted else DIM, line_height=14, spacing=1, anchor="r")
+        c.text(right, 61, vol_text, num, DIMMER if np.muted else GREEN, line_height=36, anchor="r")
+        c.text(right - vol_w - 4, 77, "MUTE" if np.muted else "VOL", font("mono", 12), RED if np.muted else DIM, line_height=14, spacing=1, anchor="r")
 
         # progress bar
         c.rect(TITLE_X, 107, TITLE_W, 1, GRID)
         c.rect(311, 104, 1, 7, GRID)
-        if s.duration_ms > 0:
-            filled = round(TITLE_W * min(1.0, pos / s.duration_ms))
+        if np.duration_ms > 0:
+            filled = round(TITLE_W * min(1.0, pos / np.duration_ms))
             c.rect(TITLE_X, 107, filled, 1, ORANGE)
             kx = TITLE_X + max(0, min(TITLE_W - 7, filled - 3))
             c.ring(kx, 104, 7, ORANGE, width=2, fill=BG)
 
         # bottom row: group (or reconnecting) and duration
         mono = font("mono", 12)
-        dur = format_time(s.duration_ms) if s.duration_ms > 0 else "LIVE"
+        dur = format_time(np.duration_ms) if np.duration_ms > 0 else "LIVE"
         dur_w = c.text_width(dur, mono)
         c.text(312, 114, dur, mono, DIM, line_height=15, anchor="r")
-        if s.ma_status in ("offline", "waiting") or s.wifi is False:
+        if self._reconnecting(s, np):
             x = c.text(TITLE_X, 114, "RECONNECTING", mono, RED, line_height=15, spacing=1)
             c.dots(x + 6, 121, RED, self._phase(now))
         else:
-            group = s.group_name or s.player_name
-            c.text(TITLE_X, 114, ellipsize(group, sans12, TITLE_W - dur_w - 8), sans12, DIM, line_height=15)
+            self._room_line(c, np, TITLE_X, 114, TITLE_W - dur_w - 8)
 
         if playing:
             self.animating = True  # the turntable spins and the position ticks
@@ -295,10 +327,10 @@ class Renderer:
                 KeySlot("vol_down", GREEN),
                 KeySlot("vol_up", GREEN),
             ],
-            self._tabs(),
+            self._tabs(s),
         )
 
-    def _turntable_stack(self, s: AppState, playing: bool, now: float) -> Image.Image:
+    def _turntable_stack(self, np: NowPlaying, playing: bool, now: float) -> Image.Image:
         """Turntable, spinning marker, round art and tonearm as one opaque 98x96 tile."""
         a = self._anim
         target = ARM_FRAMES - 1 if playing else 0
@@ -314,7 +346,7 @@ class Renderer:
         a.spin_at = now if speed > 0 else None
         marker = int(a.spin_deg / 360 * MARKER_FRAMES) % MARKER_FRAMES
 
-        key = (s.artwork_version, a.arm_frame, marker)
+        key = (np.art_key, a.arm_frame, marker)
         tile = self._stacks.get(key)
         if tile is None:
             if len(self._stacks) > 2 * MARKER_FRAMES:
@@ -322,7 +354,7 @@ class Renderer:
             c = Canvas(STACK_W, STACK_H)
             c.paste(r.asset("turntable.png"), 0, 0)
             c.paste(r.asset(f"marker_{marker:02d}.png"), 0, 0)
-            art = self._art(s)
+            art = self._art(np)
             if art is not None:
                 c.paste(art, 23 - STACK_X, 44 - STACK_Y)
             else:
@@ -331,12 +363,19 @@ class Renderer:
             tile = self._stacks[key] = c.image
         return tile
 
-    def _art(self, s: AppState) -> Image.Image | None:
-        version, img = self._art_cache
-        if version != s.artwork_version:
-            img = r.circle_crop(s.artwork) if s.artwork is not None else None
-            self._art_cache = (s.artwork_version, img)
+    def _art(self, np: NowPlaying) -> Image.Image | None:
+        key, img = self._art_cache
+        if key != np.art_key:
+            img = r.circle_crop(np.art) if np.art is not None else None
+            self._art_cache = (np.art_key, img)
         return img
+
+    def _room_line(self, c: Canvas, np: NowPlaying, x: float, y: float, width: float) -> None:
+        """The active room under the progress bar: speaker, remote or group icon, then its name."""
+        remote = np.remote
+        c.icon(np.room_icon, 11, ORANGE if remote else DIM, x + 5.5, y + 7.5)
+        sans12 = font("sans", 12)
+        c.text(x + 16, y, ellipsize(np.room, sans12, width - 16), sans12, FG if remote else DIM, line_height=15)
 
     def _title(self, c: Canvas, title: str, fnt, now: float) -> None:  # noqa: ANN001
         a = self._anim
@@ -378,32 +417,78 @@ class Renderer:
         self._key_bar(
             c,
             [KeySlot("prev", off), KeySlot("play", off, ring=True), KeySlot("next", off), KeySlot("vol_down", GREEN), KeySlot("vol_up", GREEN)],
-            self._tabs(),
+            self._tabs(s),
         )
 
-    def _idle(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
-        c.text(160, 22, time.strftime("%H:%M", wall), font("mono_light", 64), FG, line_height=68, anchor="m")
+    def _idle(self, c: Canvas, s: AppState, np: NowPlaying, wall: time.struct_time) -> None:
+        """Nothing plays in the active room: clock, the last track and where to find music."""
+        c.text(160, 18, time.strftime("%H:%M", wall), font("mono_light", 64), FG, line_height=68, anchor="m")
         mono = font("mono", 12)
         date = time.strftime("%Y-%m-%d · %a", wall).upper()
         total = 12 + 8 + c.text_width(date, mono)
         x0 = 160 - total / 2
-        c.icon("clock", 12, DIM, x0 + 6, 97.5)
-        c.text(x0 + 20, 90, date, mono, DIM, line_height=15)
-        if s.last_track:
-            right = c.text(16, 112, "LAST", mono, DIM, line_height=15, spacing=1)
+        c.icon("clock", 12, DIM, x0 + 6, 89.5)
+        c.text(x0 + 20, 82, date, mono, DIM, line_height=15)
+        last = s.last_track if not np.remote else None
+        if last:
+            right = c.text(16, 100, "LAST", mono, DIM, line_height=15, spacing=1)
             sans12 = font("sans", 12)
-            c.text(right + 8, 112, ellipsize(s.last_track, sans12, 304 - right - 8), sans12, FG, line_height=15)
+            c.text(right + 8, 100, ellipsize(last, sans12, 304 - right - 8), sans12, FG, line_height=15)
+        elif np.remote:
+            self._room_line(c, np, 16, 100, 288)
+        self._inline_hints(c, 160, 118, [("3", "LIBRARY"), ("/", "SEARCH")])
         off = GRID
         self._key_bar(
             c,
             [
                 KeySlot("prev", off),
-                KeySlot("play", ORANGE if s.last_track else off, ring=True),
+                KeySlot("play", ORANGE if last else off, ring=True),
                 KeySlot("next", off),
                 KeySlot("vol_down", GREEN),
                 KeySlot("vol_up", GREEN),
             ],
-            self._tabs(),
+            self._tabs(s),
+        )
+
+    def _inline_hints(self, c: Canvas, cx: float, y: float, hints: list[tuple[str, str]]) -> None:
+        """``3 LIBRARY · / SEARCH``, centred on ``cx``: keys bright, words dim."""
+        mono = font("mono", 12)
+        parts: list[tuple[str, tuple[int, int, int]]] = []
+        for i, (key, desc) in enumerate(hints):
+            if i:
+                parts.append(("  ·  ", DIMMER))
+            parts += [(key, FG), (f" {desc}", DIM)]
+        x = cx - sum(c.text_width(t, mono, 1) for t, _ in parts) / 2
+        for text, col in parts:
+            x = c.text(x, y, text, mono, col, line_height=15, spacing=1)
+
+    # -- list screens (Rooms, Library, Queue, Sound) -------------------------
+
+    def _list_screen(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
+        """The frame every list screen shares; the lists themselves arrive in steps 4 to 7."""
+        self._status_bar(c, s, VIEW_TITLES[s.view], wall)
+        mono = font("mono", 12)
+        if not s.api_ready:
+            c.text(160, 46, "NOT CONNECTED TO", mono, DIM, line_height=15, spacing=1, anchor="m")
+            c.text(160, 62, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=1, anchor="m")
+            if s.api_status in ("login", "error"):
+                self._inline_hints(c, 160, 92, [("CTRL+R", "LOG IN" if s.api_status == "login" else "RETRY")])
+            else:
+                x = c.text(124, 92, "RETRYING", mono, ORANGE, line_height=15, spacing=1)
+                c.dots(x + 6, 99, ORANGE, self._phase(now))
+        else:
+            c.text(160, 54, "COMING SOON", mono, DIM, line_height=15, spacing=1, anchor="m")
+        hold = hold_action(s.view) is not None
+        self._key_bar(
+            c,
+            [
+                KeySlot("arrow_up", FG),
+                KeySlot("check", ORANGE, ring=True, badge=hold),
+                KeySlot("arrow_down", FG),
+                KeySlot("vol_down", GREEN),
+                KeySlot("vol_up", GREEN),
+            ],
+            self._tabs(s),
         )
 
     # -- Pairing -------------------------------------------------------------
@@ -470,13 +555,13 @@ class Renderer:
     def _help(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
         self._status_simple(c, "HELP · NOW PLAYING", wall, icons=False)
         left = [
-            ("4 / 6", BLUE, "PREV/NEXT"), ("5", ORANGE, "PLAY/PAUSE"), ("7 / 8", GREEN, "VOLUME"),
-            ("M", FG, "MUTE"), ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"), ("S", FG, "SHUFFLE"),
-            ("R", FG, "REPEAT"), ("SPACE", FG, "PLAY/PAUSE"),
+            ("3 / 9", FG, "SCREENS"), ("4 / 6", BLUE, "PREV/NEXT"), ("5", ORANGE, "PLAY/PAUSE"),
+            ("7 / 8", GREEN, "VOLUME"), ("M", FG, "MUTE"), ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"),
+            ("S", FG, "SHUFFLE"), ("R", FG, "REPEAT"),
         ]
         right = [
-            ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"), ("FN+A", FG, "MUTE"),
-            ("FN+S/D", FG, "VOLUME"), ("CTRL+R", FG, "RETRY/LOGIN"), ("ESC", FG, "QUIT"),
+            ("FN+1-5", FG, "GO TO SCREEN"), ("/", FG, "SEARCH"), ("FN+Q", FG, "PLAY/PAUSE"),
+            ("FN+W/E", FG, "PREV/NEXT"), ("CTRL+R", FG, "RETRY/LOGIN"), ("ESC", FG, "QUIT"),
             ("HOLD ESC", FG, "LAUNCHER"), ("FN+H", ORANGE, "CLOSE"),
         ]
         mono = font("mono", 12)
