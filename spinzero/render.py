@@ -189,9 +189,10 @@ class Canvas:
         *,
         line_height: int,
         offset: float = 0,
+        background: Color = BG,
     ) -> None:
         """Draw text hard-clipped to [x, x+width) (no fade: RGB565 bands), shifted left by ``offset``."""
-        layer = Image.new("RGB", (width, line_height), BG)
+        layer = Image.new("RGB", (width, line_height), background)
         sub = Canvas.__new__(Canvas)
         sub.image = layer
         sub.draw = ImageDraw.Draw(layer)

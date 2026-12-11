@@ -24,6 +24,7 @@ Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Ro
 | Key | Library |
 | --- | --- |
 | 4 / 6 | select up / down |
+| Fn+L / Fn+M | page up / down |
 | 5, Enter | open (folder, artist, album, playlist), play the Play row, shuffle the Shuffle row, play a track now (replaces the queue) |
 | hold 5 | add the track to the end of the queue |
 | N | play next |

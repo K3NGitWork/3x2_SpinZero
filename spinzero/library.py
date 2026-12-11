@@ -64,7 +64,7 @@ class LibItem:
 
     title: str
     subtitle: str = ""
-    kind: Literal["folder", "media", "action"] = "media"
+    kind: Literal["folder", "media", "action", "header"] = "media"  # header: a label row, never selected
     media_type: str = ""
     uri: str = ""
     source: str = ""  # folders: what to load when opened
@@ -87,6 +87,10 @@ class LibItem:
     def opens(self) -> bool:
         """Chosen with 5, it opens a list."""
         return self.kind == "folder" or (self.kind == "media" and self.media_type in OPENABLE_TYPES)
+
+    @property
+    def selectable(self) -> bool:
+        return self.kind != "header"
 
     @property
     def pinnable(self) -> bool:
@@ -121,7 +125,12 @@ class ListPage:
         self.items, self.selected, self.top, self.error, self.loading = [], 0, 0, error, False
 
     def selected_item(self) -> LibItem | None:
-        return self.items[self.selected] if 0 <= self.selected < len(self.items) else None
+        item = self.items[self.selected] if 0 <= self.selected < len(self.items) else None
+        return item if item is not None and item.selectable else None
+
+    def first_selectable(self) -> None:
+        """Skip header rows at the top (album header, search group label)."""
+        self.selected = next((i for i, it in enumerate(self.items) if it.selectable), 0)
 
     @property
     def has_filter(self) -> bool:
@@ -158,6 +167,26 @@ def album_actions() -> list[LibItem]:
 def all_tracks_row(artist: LibItem) -> LibItem:
     """The first row of an artist: every track. It opens with the artist as its parent."""
     return LibItem("All tracks", kind="folder", source="artist_tracks", icon="track", payload=artist)
+
+
+def detail_header(parent: LibItem) -> LibItem:
+    """The small header of an album or playlist: cover, title, artist (track count added when drawn)."""
+    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, image_url=parent.image_url, icon=parent.icon or parent.media_type)
+
+
+def type_heading(media_type: str) -> LibItem:
+    """A group label in search results (ARTISTS, ALBUMS, ...)."""
+    return LibItem(FILTER_LABELS.get(media_type, media_type.upper()), kind="header", media_type=media_type)
+
+
+def with_headings(items: list[LibItem]) -> list[LibItem]:
+    """Search results grouped by type, with a label row in front of each group."""
+    out: list[LibItem] = []
+    for item in items:
+        if not out or out[-1].media_type != item.media_type:
+            out.append(type_heading(item.media_type))
+        out.append(item)
+    return out
 
 
 def is_pinned(pins: list[dict[str, str]], item: LibItem) -> bool:
@@ -197,15 +226,28 @@ class LibraryScreen:
         return s.library_stack[-1]
 
     def move(self, step: int) -> None:
-        """Up / down the list; loads the next page when the end is near."""
+        """Up / down the list, over header rows; loads the next page when the end is near."""
         page = self.page
         if not page.items:
             return
-        page.selected = max(0, min(len(page.items) - 1, page.selected + step))
+        last = len(page.items) - 1
+        index = max(0, min(last, page.selected + step))
+        direction = 1 if step > 0 else -1
+        while not page.items[index].selectable and 0 < index < last:
+            index += direction
+        if not page.items[index].selectable:  # a header at either end: stay on the nearest row
+            index = page.selected
+        page.selected = index
+        if index == next((i for i, it in enumerate(page.items) if it.selectable), 0):
+            page.top = 0  # back at the first row: show the header above it
         page.top = window(page.selected, page.top, len(page.items), visible_rows(page))
         self._state.touch()
         if not page.done and not page.loading and page.selected >= len(page.items) - LOAD_AHEAD:
             self._load(page)
+
+    def page_move(self, direction: int) -> None:
+        """Fn+L / Fn+M: one screen up or down."""
+        self.move(direction * visible_rows(self.page))
 
     def back(self) -> bool:
         """One level up. False at the top level (Esc then goes to Now Playing)."""
@@ -287,7 +329,8 @@ class LibraryScreen:
         if page.generation != gen:
             return
         page.clear(error)
-        page.items, page.done = items, True
+        page.items, page.done = with_headings(items) if page.filter == "all" else items, True
+        page.first_selectable()
         s.touch()
 
     # -- loading -------------------------------------------------------------
@@ -324,7 +367,12 @@ class LibraryScreen:
             items, done, error = [], True, "COULD NOT LOAD"
         if page.generation != gen:
             return
+        first = not page.items
+        if first and page.source == "item" and page.parent is not None and page.parent.media_type in ("album", "playlist"):
+            items = [detail_header(page.parent), *items]
         page.items.extend(items)
+        if first:
+            page.first_selectable()
         page.done, page.error, page.loading = done, error, False
         self._state.touch()
 

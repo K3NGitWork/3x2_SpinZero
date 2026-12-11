@@ -47,6 +47,8 @@ class Action(Enum):
     GO_SOUND = "go_sound"
     SELECT_UP = "select_up"
     SELECT_DOWN = "select_down"
+    PAGE_UP = "page_up"
+    PAGE_DOWN = "page_down"
     SELECT = "select"  # 5 / Enter on a list
     SELECT_HOLD = "select_hold"  # hold 5 on a list
     # Rooms
@@ -133,6 +135,8 @@ LIST: dict[str, Action] = {
     "KEY_X": Action.SELECT_DOWN,
     "KEY_5": Action.SELECT,
     "KEY_ENTER": Action.SELECT,
+    "KEY_PAGEUP": Action.PAGE_UP,  # Fn+L (assumed, not yet seen on hardware)
+    "KEY_PAGEDOWN": Action.PAGE_DOWN,  # Fn+M
 }
 
 # Rooms: 7 / 8 and M act on the selected row, not the active room.
@@ -184,6 +188,8 @@ REPEATABLE = {
     Action.SEEK_FWD,
     Action.SELECT_UP,
     Action.SELECT_DOWN,
+    Action.PAGE_UP,
+    Action.PAGE_DOWN,
     Action.ROW_VOL_UP,
     Action.ROW_VOL_DOWN,
 }

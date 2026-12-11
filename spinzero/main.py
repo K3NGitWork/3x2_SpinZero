@@ -23,9 +23,9 @@ from .control import ActiveRoom
 from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
-from .library import LibraryScreen, ListPage, album_actions, root_page
+from .library import LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
-from .rooms import RoomsScreen
+from .rooms import VISIBLE_ROWS, RoomsScreen
 from .state import AppState, view_step
 from .ui import UI, Renderer
 
@@ -397,6 +397,10 @@ class App:
                     s.touch()
                 case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "rooms":
                     self.rooms.move(-1 if action is Action.SELECT_UP else 1)
+                case Action.PAGE_UP | Action.PAGE_DOWN if s.view == "rooms":
+                    self.rooms.move(-VISIBLE_ROWS if action is Action.PAGE_UP else VISIBLE_ROWS)
+                case Action.PAGE_UP | Action.PAGE_DOWN if s.view == "library":
+                    self.library.page_move(-1 if action is Action.PAGE_UP else 1)
                 case Action.MAKE_ACTIVE:
                     self.rooms.make_active()
                 case Action.MOVE_HERE:
@@ -423,7 +427,7 @@ class App:
                     self.library.back()
                 case Action.FILTER_PREV | Action.FILTER_NEXT:
                     self.library.change_filter(-1 if action is Action.FILTER_PREV else 1)
-                case Action.SELECT_UP | Action.SELECT_DOWN | Action.SELECT | Action.SELECT_HOLD:
+                case Action.SELECT_UP | Action.SELECT_DOWN | Action.PAGE_UP | Action.PAGE_DOWN | Action.SELECT | Action.SELECT_HOLD:
                     pass  # Queue and Sound fill in from step 6 on
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
@@ -574,17 +578,22 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     album = lib["album"][2]
     s.pins = [album.to_pin()]
     tracks = [t for t in lib["track"] if t.subtitle.endswith(album.title)]
-    page = ListPage(album.title, "item", parent=album, items=[*album_actions(), *tracks], done=True)
-    page.selected, page.top = 2, 0
+    page = ListPage(album.title, "item", parent=album, items=[detail_header(album), *album_actions(), *tracks], done=True)
+    page.selected, page.top = 3, 0
     s.library_stack[:] = [root_page(), ListPage("ALBUMS", "lib:album", items=lib["album"], done=True), page]
     s.update(view="library")
     shot("25_library_album", s)
 
     s = remote_base(None)
-    found = [i for items in lib.values() for i in items if "aino" in f"{i.title} {i.subtitle}".lower()]
-    s.library_stack[:] = [root_page(), ListPage("SEARCH", "search", items=found, done=True)]
+    found = [i for t in ("artist", "album", "track") for i in lib[t] if "aino" in f"{i.title} {i.subtitle}".lower()]
+    s.library_stack[:] = [root_page(), ListPage("SEARCH", "search", items=with_headings(found), selected=1, done=True)]
     s.update(view="library", search_text="aino", search_focus=True)
     shot("26_library_search", s, now=0.0)
+
+    s = remote_base(None)
+    s.library_stack[:] = [root_page(), ListPage("ALBUMS", "lib:album", loading=True)]
+    s.update(view="library")
+    shot("27_library_loading", s)
 
     s = base()
     s.update(view="queue", api_status="offline")

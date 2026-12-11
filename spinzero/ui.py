@@ -57,6 +57,8 @@ class _Anim:
     arm_frame: int = 0
     title: str | None = None
     title_since: float = 0.0
+    row_title: str | None = None  # the selected Library row, which scrolls when too long
+    row_since: float = 0.0
     dots_epoch: float = field(default_factory=time.monotonic)
     spin_deg: float = 0.0
     spin_at: float | None = None
@@ -387,16 +389,17 @@ class Renderer:
         a = self._anim
         if title != a.title:
             a.title, a.title_since = title, now
-        overflow = c.text_width(title, fnt) - TITLE_W
-        offset = 0.0
-        if overflow > 0:
-            self.animating = True
-            scroll_s = overflow / MARQUEE_SPEED
-            cycle = MARQUEE_DELAY_S + scroll_s + MARQUEE_PAUSE_S
-            t = (now - a.title_since) % cycle
-            if t > MARQUEE_DELAY_S:
-                offset = min(overflow, (t - MARQUEE_DELAY_S) * MARQUEE_SPEED)
-        c.text_clipped(TITLE_X, 22, TITLE_W, title, fnt, FG, line_height=18, offset=round(offset))
+        offset = self._marquee(c.text_width(title, fnt) - TITLE_W, now - a.title_since)
+        c.text_clipped(TITLE_X, 22, TITLE_W, title, fnt, FG, line_height=18, offset=offset)
+
+    def _marquee(self, overflow: float, shown_s: float) -> int:
+        """How far a too-long text has scrolled after ``shown_s``: wait, scroll, pause, repeat."""
+        if overflow <= 0:
+            return 0
+        self.animating = True
+        cycle = MARQUEE_DELAY_S + overflow / MARQUEE_SPEED + MARQUEE_PAUSE_S
+        t = shown_s % cycle
+        return round(min(overflow, (t - MARQUEE_DELAY_S) * MARQUEE_SPEED)) if t > MARQUEE_DELAY_S else 0
 
     def _waiting(self, c: Canvas, s: AppState, now: float) -> None:
         c.paste(r.asset("turntable_waiting.png"), 10, 25)
@@ -572,14 +575,17 @@ class Renderer:
         top = window(page.selected, page.top, len(page.items), visible)
         for i, item in enumerate(page.items[top : top + visible]):
             index = top + i
-            self._library_row(c, s, item, list_top + i * ROW_H, selected=index == page.selected and not s.search_focus)
+            y = list_top + i * ROW_H
+            if item.kind == "header":
+                self._library_header_row(c, s, page, item, y)
+            else:
+                self._library_row(c, s, item, y, selected=index == page.selected and not s.search_focus, now=now)
         self._scroll_mark(c, top, len(page.items), list_top, visible)
         if page.items:
             return
         y = list_top + 22
         if page.loading:
-            x = c.text(160 - 40, y, "LOADING", mono, DIM, line_height=15, spacing=1)
-            c.dots(x + 6, y + 7, DIM, self._phase(now))
+            self._placeholder_rows(c, list_top, visible, now)
         elif page.error:
             c.text(160, y, page.error, mono, RED, line_height=15, spacing=1, anchor="m")
         else:
@@ -620,7 +626,38 @@ class Renderer:
         if s.search_focus and self._phase(now, period=0.5, steps=2) == 1:
             c.rect(26 + w + 1, y + 1, 6, 13, ORANGE)
 
-    def _library_row(self, c: Canvas, s: AppState, item: LibItem, y: int, *, selected: bool) -> None:
+    def _placeholder_rows(self, c: Canvas, list_top: int, visible: int, now: float) -> None:
+        """Loading: grey rows where the list will be; the one in turn is a shade lighter."""
+        lit = self._phase(now, period=0.4, steps=visible) - 1
+        for i in range(visible):
+            y = list_top + i * ROW_H
+            col = GRID if i == lit else DIMMER
+            c.rect(6, y + 2, COVER_PX, COVER_PX, col)
+            c.rect(38, y + 5, 150 - 24 * (i % 2), 8, col)
+            c.rect(38, y + 17, 90 + 20 * (i % 3), 6, col)
+
+    def _library_header_row(self, c: Canvas, s: AppState, page: ListPage, item: LibItem, y: int) -> None:
+        """An album / playlist header (cover, title, artist, track count) or a search group label."""
+        mono, sans = font("mono", 12), font("sans", 12)
+        if page.source != "item":  # a group label in search results
+            label_w = c.text_width(item.title, mono, 1)
+            c.text(8, y + 8, item.title, mono, DIM, line_height=15, spacing=1)
+            c.rect(8 + label_w + 6, y + 15, 300 - label_w, 1, GRID)
+            return
+        cover = s.images.get(item.image_url, COVER_PX) if item.image_url else None
+        if cover is not None:
+            c.paste(cover, 6, y + 2)
+        else:
+            c.icon(item.icon if r.has_icon(item.icon, 11) else "album", 11, DIM, 18, y + 13)
+        text_x = 6 + COVER_PX + 8
+        tracks = sum(1 for it in page.items if it.is_track)
+        count = f"{tracks} tracks" if page.done else f"{tracks}+ tracks"
+        c.text(text_x, y + 1, ellipsize(item.title, sans, 300 - text_x), sans, FG, line_height=15)
+        sub = " · ".join(p for p in (item.subtitle, count) if p)
+        c.text(text_x, y + 14, ellipsize(sub, sans, 300 - text_x), sans, DIM, line_height=13)
+        c.rect(6, y + ROW_H - 1, 306, 1, GRID)
+
+    def _library_row(self, c: Canvas, s: AppState, item: LibItem, y: int, *, selected: bool, now: float = 0.0) -> None:
         if selected:
             c.rect(0, y, ROW_RIGHT, ROW_H - 1, SELECTED)
             c.rect(0, y, 2, ROW_H - 1, FG)
@@ -643,7 +680,15 @@ class Renderer:
             right -= 16
         text_x = 6 + COVER_PX + 8
         title_col = ORANGE if item.kind == "action" else FG
-        if item.subtitle:
+        if selected:  # the selected row scrolls a long title instead of cutting it
+            a = self._anim
+            if item.title != a.row_title:
+                a.row_title, a.row_since = item.title, now
+            offset = self._marquee(c.text_width(item.title, sans) - (right - text_x), now - a.row_since)
+            c.text_clipped(text_x, y + (1 if item.subtitle else 7), right - text_x, item.title, sans, title_col, line_height=15, offset=offset, background=SELECTED)
+            if item.subtitle:
+                c.text(text_x, y + 14, ellipsize(item.subtitle, sans, right - text_x), sans, DIM, line_height=13)
+        elif item.subtitle:
             c.text(text_x, y + 1, ellipsize(item.title, sans, right - text_x), sans, title_col, line_height=15)
             c.text(text_x, y + 14, ellipsize(item.subtitle, sans, right - text_x), sans, DIM, line_height=13)
         else:

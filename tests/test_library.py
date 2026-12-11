@@ -78,7 +78,10 @@ def test_open_an_album_and_play_its_rows(tmp_path):
         await screen.select()
         await _settle()
         assert breadcrumb(s.library_stack) == "LIB › ALBUMS › Afterglow"
-        assert [i.title for i in screen.page.items][:3] == ["Play", "Shuffle", "Velvet"]
+        assert [i.title for i in screen.page.items][:4] == ["Afterglow", "Play", "Shuffle", "Velvet"]
+        assert screen.page.selected == 1  # the header is never selected
+        screen.move(-1)
+        assert screen.page.selected == 1 and screen.page.top == 0
         _select_title(screen, "Neon Fern")
         await screen.select()  # a track plays now, replacing the queue
         assert s.rooms["kitchen"].title == "Neon Fern"
@@ -265,7 +268,7 @@ def test_a_pin_opens_by_looking_up_its_uri(tmp_path):
         await screen.select()
         await _settle()
         assert screen.page.parent.payload is None or screen.page.title == "Low Tide"
-        assert screen.page.items[0].title == "Play"
+        assert [i.title for i in screen.page.items][:2] == ["Low Tide", "Play"]
 
     asyncio.run(go())
 
@@ -304,5 +307,29 @@ def test_hold_5_queues_only_tracks_and_new_search_starts_empty(tmp_path):
         s.update(search_text="old")
         screen.open_search()
         assert s.search_text == ""
+
+    asyncio.run(go())
+
+
+def test_search_results_are_grouped_and_headings_skipped(tmp_path):
+    s, screen = _screen(tmp_path)
+
+    async def go():
+        screen.open_search()
+        for ch in "aino":
+            screen.type_char(ch)
+        await asyncio.sleep(0.5)
+        page = screen.page
+        kinds = [(i.kind, i.title) for i in page.items]
+        assert kinds[0] == ("header", "ARTISTS") and ("header", "ALBUMS") in kinds
+        assert page.selected == 1
+        screen.leave_field()
+        screen.move(1)  # over the ALBUMS label
+        assert page.selected_item().media_type == "album"
+        screen.page_move(1)
+        assert page.selected_item() is not None
+        screen.change_filter(2)  # albums only: no labels
+        await _settle()
+        assert all(i.kind != "header" for i in page.items)
 
     asyncio.run(go())
