@@ -497,7 +497,7 @@ class Renderer:
         self._key_bar(
             c,
             [
-                KeySlot("arrow_up", FG),
+                KeySlot("arrow_up", BLUE),
                 KeySlot("check", ORANGE, ring=True, badge=hold),
                 KeySlot("arrow_down", FG),
                 KeySlot("vol_down", GREEN),
