@@ -5,7 +5,7 @@ import time
 
 from spinzero.input import KeyEvent
 from spinzero.keymap import Action, hold_action, lookup
-from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, breadcrumb, root_page, window
+from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, breadcrumb, is_pinned, root_page, window
 from spinzero.mock import MOCK_SELF_ID, MockMA, mock_library, mock_rooms
 from spinzero.pins import MAX_PINS, PinStore
 from spinzero.state import AppState
@@ -245,7 +245,7 @@ def test_pins_are_kept_on_the_device_up_to_nine(tmp_path):
     assert len(PinStore(tmp_path / "pins.json").load()) == MAX_PINS
     screen.page.selected = 0
     screen.toggle_pin()
-    assert _toast(s) == "Unpinned" and not screen.is_pinned(tracks[0])
+    assert _toast(s) == "Unpinned" and not is_pinned(s.pins, tracks[0])
     screen.page.items = [LibItem("Albums", kind="folder", source="lib:album")]
     screen.toggle_pin()  # folders cannot be pinned
     assert len(s.pins) == MAX_PINS - 1
@@ -276,3 +276,33 @@ def test_a_broken_pins_file_is_ignored(tmp_path):
     assert PinStore(path).load() == []
     path.write_text('[{"title": "x"}, {"uri": "u", "title": "y"}]')
     assert [p["title"] for p in PinStore(path).load()] == ["y"]
+
+
+def test_all_tracks_of_an_artist(tmp_path):
+    s, screen = _screen(tmp_path, active="kitchen")
+    artist = next(a for a in mock_library()["artist"] if a.title == "Aino Vesala")
+
+    async def go():
+        screen._push(ListPage(artist.title, "item", parent=artist))  # noqa: SLF001
+        await _settle()
+        assert screen.page.items[0].title == "All tracks"
+        await screen.select()
+        await _settle()
+        assert screen.page.parent is artist
+        assert [i.title for i in screen.page.items][:2] == ["Harbour Lights", "Undertow"]
+
+    asyncio.run(go())
+
+
+def test_hold_5_queues_only_tracks_and_new_search_starts_empty(tmp_path):
+    s, screen = _screen(tmp_path, active="kitchen")
+    screen.page.items = [mock_library()["radio"][0]]
+
+    async def go():
+        await screen.add_to_queue()
+        assert _toast(s) == ""
+        s.update(search_text="old")
+        screen.open_search()
+        assert s.search_text == ""
+
+    asyncio.run(go())

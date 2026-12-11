@@ -31,8 +31,12 @@ SEARCH_DELAY_S = 0.3  # search after the last key
 # media types that start playback when chosen, and those that open a list
 TRACK_TYPES = frozenset({"track", "radio", "podcast_episode", "audiobook"})
 OPENABLE_TYPES = frozenset({"artist", "album", "playlist", "podcast", "folder"})
-FILTERS: tuple[str, ...] = ("all", "artist", "album", "track", "playlist", "radio")
-FILTER_LABELS = {"all": "ALL", "artist": "ARTISTS", "album": "ALBUMS", "track": "TRACKS", "playlist": "PLAYLISTS", "radio": "RADIO"}
+SEARCH_MAX_CHARS = 64
+FILTERS: tuple[str, ...] = ("all", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook")
+FILTER_LABELS = {
+    "all": "ALL", "artist": "ARTISTS", "album": "ALBUMS", "track": "TRACKS",
+    "playlist": "PLAYLISTS", "radio": "RADIO", "podcast": "PODCASTS", "audiobook": "BOOKS",
+}
 FILTERED_SOURCES = frozenset({"favorites", "search"})
 
 ROOT: tuple[tuple[str, str, str], ...] = (
@@ -70,11 +74,18 @@ class LibItem:
     payload: Any = None  # the Music Assistant item, for follow-up calls
 
     @property
-    def is_track(self) -> bool:
+    def plays(self) -> bool:
+        """Chosen with 5, it starts playing (a track, radio station, episode or audiobook)."""
         return self.kind == "media" and self.media_type in TRACK_TYPES
 
     @property
+    def is_track(self) -> bool:
+        """Only single tracks go to the end of the queue with hold 5."""
+        return self.kind == "media" and self.media_type == "track"
+
+    @property
     def opens(self) -> bool:
+        """Chosen with 5, it opens a list."""
         return self.kind == "folder" or (self.kind == "media" and self.media_type in OPENABLE_TYPES)
 
     @property
@@ -105,11 +116,16 @@ class ListPage:
     filter: str = "all"
     generation: int = 0  # bumps on reload, so late page loads are dropped
 
+    def clear(self, error: str | None = None) -> None:
+        """No rows (before a reload, or after a failed or empty search)."""
+        self.items, self.selected, self.top, self.error, self.loading = [], 0, 0, error, False
+
     def selected_item(self) -> LibItem | None:
         return self.items[self.selected] if 0 <= self.selected < len(self.items) else None
 
     @property
-    def filtered(self) -> bool:
+    def has_filter(self) -> bool:
+        """Favorites and Search: Left / Right pick the media type."""
         return self.source in FILTERED_SOURCES
 
 
@@ -125,7 +141,7 @@ def window(selected: int, top: int, total: int, visible: int) -> int:
 
 def visible_rows(page: ListPage) -> int:
     """Filtered pages (Favorites, Search) give one row to the filter / search line."""
-    return 3 if page.filtered else 4
+    return 3 if page.has_filter else 4
 
 
 def breadcrumb(stack: list[ListPage]) -> str:
@@ -134,12 +150,28 @@ def breadcrumb(stack: list[ListPage]) -> str:
     return " › ".join(["LIB", *titles[-2:]]) if titles else "LIBRARY"
 
 
+def album_actions() -> list[LibItem]:
+    """The Play and Shuffle rows at the top of an album or playlist."""
+    return [LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle")]
+
+
+def all_tracks_row(artist: LibItem) -> LibItem:
+    """The first row of an artist: every track. It opens with the artist as its parent."""
+    return LibItem("All tracks", kind="folder", source="artist_tracks", icon="track", payload=artist)
+
+
+def is_pinned(pins: list[dict[str, str]], item: LibItem) -> bool:
+    return bool(item.uri) and any(p["uri"] == item.uri for p in pins)
+
+
 def root_page() -> ListPage:
+    """The top level: Search, Pinned, Recently played, Favorites, Library, Services."""
     items = [LibItem(t, kind="folder" if src != "search" else "action", source=src, action="search" if src == "search" else "", icon=icon) for t, icon, src in ROOT]
     return ListPage("LIBRARY", "root", items=items, done=True)
 
 
 def library_page() -> ListPage:
+    """The library categories: artists, albums, tracks and so on."""
     items = [LibItem(t, kind="folder", source=f"lib:{mt}", icon=mt) for t, mt in LIBRARY_CATEGORIES]
     return ListPage("LIBRARY", "library", items=items, done=True)
 
@@ -164,15 +196,8 @@ class LibraryScreen:
             s.library_stack.append(root_page())
         return s.library_stack[-1]
 
-    def reset(self) -> None:
-        """Back to the top level (on reconnect, the old pages are stale)."""
-        s = self._state
-        s.library_stack.clear()
-        s.library_stack.append(root_page())
-        s.update(search_focus=False)
-        s.touch()
-
     def move(self, step: int) -> None:
+        """Up / down the list; loads the next page when the end is near."""
         page = self.page
         if not page.items:
             return
@@ -201,12 +226,14 @@ class LibraryScreen:
         s = self._state
         if self.page.source != "search":
             s.library_stack[:] = [root_page(), ListPage("SEARCH", "search", done=True)]
+            s.update(search_text="")  # a new search page starts empty
         s.update(view="library", search_focus=True)
         s.touch()
 
     def change_filter(self, step: int) -> None:
+        """Left / Right on Favorites and Search: the next media type."""
         page = self.page
-        if not page.filtered:
+        if not page.has_filter:
             return
         page.filter = FILTERS[(FILTERS.index(page.filter) + step) % len(FILTERS)]
         if page.source == "search":
@@ -217,7 +244,7 @@ class LibraryScreen:
     # -- text in the search field -----------------------------------------
 
     def type_char(self, char: str) -> None:
-        if len(self._state.search_text) < 64:
+        if len(self._state.search_text) < SEARCH_MAX_CHARS:
             self._set_search(self._state.search_text + char)
 
     def delete_char(self) -> None:
@@ -246,7 +273,7 @@ class LibraryScreen:
         page.generation += 1
         gen = page.generation
         if not text:
-            page.items, page.selected, page.top, page.error, page.loading = [], 0, 0, None, False
+            page.clear()
             s.touch()
             return
         page.loading = True
@@ -259,7 +286,8 @@ class LibraryScreen:
             items, error = [], "SEARCH FAILED"
         if page.generation != gen:
             return
-        page.items, page.selected, page.top, page.error, page.loading, page.done = items, 0, 0, error, False, True
+        page.clear(error)
+        page.items, page.done = items, True
         s.touch()
 
     # -- loading -------------------------------------------------------------
@@ -270,7 +298,8 @@ class LibraryScreen:
         self._load(page)
 
     def _reload(self, page: ListPage) -> None:
-        page.items, page.selected, page.top, page.done, page.error, page.loading = [], 0, 0, False, None, False
+        page.clear()
+        page.done = False
         page.generation += 1
         self._load(page)
 
@@ -317,7 +346,8 @@ class LibraryScreen:
                 return
             if item.kind == "folder":
                 source = item.source or "library"
-                self._push(library_page() if source == "library" else ListPage(item.title.upper(), source, parent=item))
+                parent = item.payload if isinstance(item.payload, LibItem) else item  # All tracks: the artist
+                self._push(library_page() if source == "library" else ListPage(item.title.upper(), source, parent=parent))
             else:
                 self._push(ListPage(item.title, "item", parent=item))
         else:
@@ -339,6 +369,7 @@ class LibraryScreen:
             await self._play(item, "next")
 
     def toggle_pin(self) -> None:
+        """P: pin or unpin the selected item (kept on this device)."""
         s = self._state
         item = self.page.selected_item()
         if item is None or not item.pinnable:
@@ -359,16 +390,13 @@ class LibraryScreen:
             self.page.selected = min(self.page.selected, max(0, len(pins) - 1))
         s.touch()
 
-    def is_pinned(self, item: LibItem) -> bool:
-        return any(p["uri"] == item.uri for p in self._state.pins) if item.uri else False
-
     async def _resolve(self, item: LibItem) -> LibItem | None:
         """A pin stores only the uri: look the full item up before opening it."""
         if item.payload is not None or item.kind != "media":
             return item
         try:
             return await self._remote.resolve(item)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - shown as a toast
             logger.warning("Cannot open %s: %s", item.uri, exc)
             self._state.show_toast("Not found in Music Assistant")
             return None

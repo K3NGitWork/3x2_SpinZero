@@ -12,7 +12,7 @@ import time
 
 from PIL import Image, ImageDraw
 
-from .library import FILTERS, LibItem
+from .library import FILTERS, LibItem, album_actions, all_tracks_row
 from .state import ART_PX, COVER_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -299,9 +299,9 @@ class MockMA:
         if source == "item" and parent is not None and parent.media_type in ("album", "playlist"):
             name = parent.title
             tracks = [t for t in lib["track"] if t.subtitle.endswith(name)] or lib["track"][:6]
-            return [LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle"), *tracks], True
+            return [*album_actions(), *tracks], True
         if source == "item" and parent is not None and parent.media_type == "artist":
-            return [LibItem("All tracks", kind="folder", source="artist_tracks", icon="track"),
+            return [all_tracks_row(parent),
                     *[a for a in lib["album"] if a.subtitle.startswith(parent.title)]], True
         if source == "artist_tracks" and parent is not None:
             return [t for t in lib["track"] if t.subtitle.startswith(parent.title)], True
@@ -316,7 +316,7 @@ class MockMA:
     async def search(self, text: str, flt: str) -> list[LibItem]:
         await asyncio.sleep(0.05)
         needle = text.lower()
-        return [i for t in FILTERS[1:] if flt in ("all", t) for i in mock_library()[t] if needle in f"{i.title} {i.subtitle}".lower()]
+        return [i for t in FILTERS[1:] if flt in ("all", t) for i in mock_library().get(t, []) if needle in f"{i.title} {i.subtitle}".lower()]
 
     async def play(self, player_id: str, item: LibItem, option: str, *, shuffle: bool = False) -> bool:
         if option == "replace" and item.media_type == "track":

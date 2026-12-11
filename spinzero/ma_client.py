@@ -30,7 +30,7 @@ import aiohttp
 from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
-from .library import FILTERS, PAGE, LibItem
+from .library import FILTERS, PAGE, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
 from .state import AppState, Room
 
@@ -532,11 +532,11 @@ class MAService:
         head: list[LibItem] = []
         if parent.media_type == "artist":
             if offset == 0:
-                head.append(LibItem("All tracks", kind="folder", source="artist_tracks", icon="track"))
+                head.append(all_tracks_row(parent))
             albums = await m.get_artist_albums(*ref, limit=PAGE, offset=offset)
             return head + [self._item(i) for i in albums], len(albums) < PAGE
         if parent.media_type in ("album", "playlist") and offset == 0:
-            head = [LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle")]
+            head = album_actions()
         if parent.media_type == "album":
             tracks = await m.get_album_tracks(*ref, limit=PAGE, offset=offset)
         elif parent.media_type == "playlist":
@@ -560,7 +560,7 @@ class MAService:
         types = [MediaType(t) for t in FILTERS if t != "all"] if flt == "all" else [MediaType(flt)]
         res = await self._music().search(text, media_types=types, limit=6 if flt == "all" else 30)
         out: list[LibItem] = []
-        for group in (res.artists, res.albums, res.tracks, res.playlists, res.radio):
+        for group in (res.artists, res.albums, res.tracks, res.playlists, res.radio, res.podcasts, res.audiobooks):
             out += [self._item(i) for i in group]
         return out
 
@@ -569,7 +569,7 @@ class MAService:
         from music_assistant_models.enums import QueueOption
 
         target = self._queue_id(player_id)
-        return await self._call("player_queues.play_media", target, item.uri, QueueOption(option), shuffle=shuffle or None)
+        return await self._call("player_queues.play_media", target, item.uri, QueueOption(option), shuffle=shuffle)
 
 
 # ---------------------------------------------------------------------------

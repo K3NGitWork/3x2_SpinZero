@@ -16,7 +16,7 @@ from PIL import Image
 
 from . import render as r
 from .keymap import hold_action
-from .library import FILTER_LABELS, LibItem, ListPage, breadcrumb, root_page, visible_rows, window
+from .library import FILTER_LABELS, LibItem, ListPage, breadcrumb, is_pinned, root_page, visible_rows, window
 from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, SELECTED, TOAST_BG, WARM, Canvas, ellipsize, font
 from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
 from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, AppState, NowPlaying, format_time, view_step
@@ -566,7 +566,7 @@ class Renderer:
     def _library(self, c: Canvas, s: AppState, page: ListPage, now: float) -> None:
         mono, sans = font("mono", 12), font("sans", 12)
         list_top, visible = LIST_TOP, visible_rows(page)
-        if page.filtered:
+        if page.has_filter:
             self._library_header(c, s, page, now)
             list_top = LIST_TOP + ROW_H
         top = window(page.selected, page.top, len(page.items), visible)
@@ -638,7 +638,7 @@ class Renderer:
         right = 300
         if item.opens:
             c.icon("chevron_right", 10, DIM, ROW_CHEVRON_X, y + 13)
-        if any(p["uri"] == item.uri for p in s.pins) and item.uri:
+        if is_pinned(s.pins, item):
             c.icon("pin", 11, ORANGE, right - 4, y + 13)
             right -= 16
         text_x = 6 + COVER_PX + 8

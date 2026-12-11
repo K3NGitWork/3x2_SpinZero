@@ -23,7 +23,7 @@ from .control import ActiveRoom
 from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
-from .library import LibItem, LibraryScreen, ListPage, root_page
+from .library import LibraryScreen, ListPage, album_actions, root_page
 from .pins import PinStore
 from .rooms import RoomsScreen
 from .state import AppState, view_step
@@ -574,7 +574,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     album = lib["album"][2]
     s.pins = [album.to_pin()]
     tracks = [t for t in lib["track"] if t.subtitle.endswith(album.title)]
-    page = ListPage(album.title, "item", parent=album, items=[LibItem("Play", kind="action", action="play", icon="play"), LibItem("Shuffle", kind="action", action="shuffle", icon="shuffle"), *tracks], done=True)
+    page = ListPage(album.title, "item", parent=album, items=[*album_actions(), *tracks], done=True)
     page.selected, page.top = 2, 0
     s.library_stack[:] = [root_page(), ListPage("ALBUMS", "lib:album", items=lib["album"], done=True), page]
     s.update(view="library")
