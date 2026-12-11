@@ -8,7 +8,8 @@ tracking except Ctrl.
 Layout (matches the design and the M5 guideline):
 
 - 3 / 9: previous / next screen (edge tabs, wrapping); Tab: next screen;
-  Fn+1 to Fn+5 (F1 to F5): jump to Now Playing, Queue, Sound, Rooms, Library;
+  Fn+1 to Fn+5 (F1 to F5): jump to Rooms, Library, Now Playing, Queue, Sound
+  (the brief's order, so Fn+3 is Now Playing);
   "/": search (the Library)
 - 4 5 6: the main three actions of the screen; 5 is always the main action.
   On list screens 4 / 6 move the selection, 5 acts on release and holding it
@@ -84,11 +85,11 @@ GLOBAL: dict[str, Action] = {
     "KEY_HELP": Action.HELP,
     "KEY_ESC": Action.BACK,
     "KEY_SLASH": Action.SEARCH,
-    "KEY_F1": Action.GO_NOW,
-    "KEY_F2": Action.GO_QUEUE,
-    "KEY_F3": Action.GO_SOUND,
-    "KEY_F4": Action.GO_ROOMS,
-    "KEY_F5": Action.GO_LIBRARY,
+    "KEY_F1": Action.GO_ROOMS,
+    "KEY_F2": Action.GO_LIBRARY,
+    "KEY_F3": Action.GO_NOW,
+    "KEY_F4": Action.GO_QUEUE,
+    "KEY_F5": Action.GO_SOUND,
 }
 
 NOW_PLAYING: dict[str, Action] = {
