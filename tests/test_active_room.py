@@ -33,9 +33,10 @@ def test_carousel_wraps_both_ways():
 
 
 def test_screen_keys():
-    assert lookup("KEY_F1", "now") is Action.GO_ROOMS
-    assert lookup("KEY_F2", "now") is Action.GO_LIBRARY
-    assert lookup("KEY_F3", "queue") is Action.GO_NOW
+    assert lookup("KEY_F1", "now") is Action.GO_LIBRARY
+    assert lookup("KEY_F2", "queue") is Action.GO_NOW
+    assert lookup("KEY_F3", "now") is Action.GO_QUEUE
+    assert lookup("KEY_F4", "now") is Action.GO_ROOMS
     assert lookup("KEY_F5", "now") is Action.GO_SOUND
     assert lookup("KEY_SLASH", "rooms") is Action.SEARCH
     assert lookup("KEY_4", "now") is Action.PREV_TRACK
