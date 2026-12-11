@@ -231,3 +231,29 @@ def test_a_failed_cover_is_retried_later(monkeypatch):
     monkeypatch.setattr(state_mod, "IMAGE_RETRY_S", 0)
     cache.get("http://x/a.jpg", 120)
     assert ("http://x/a.jpg", 120) in cache.wanted
+
+
+def test_this_device_is_found_behind_the_universal_player():
+    """MA lists a Sendspin client as a universal player with its own id (checked on MA 2.10.15)."""
+    s = AppState()
+    s.update(api_status="connected", self_player_id="sendspin-client-id")
+    s.rooms = {
+        "up2d7eb7de": Room("up2d7eb7de", "SpinZero", protocol_ids=frozenset({"sendspin-client-id"})),
+        "kitchen": Room("kitchen", "Kitchen"),
+    }
+    assert s.self_room_id == "up2d7eb7de"
+    s.update(active_player_id="up2d7eb7de")
+    assert s.active_is_self and s.active_room is s.rooms["up2d7eb7de"]
+    s.update(active_player_id="kitchen")
+    assert not s.active_is_self
+
+
+def test_room_from_player_collects_protocol_ids():
+    player = SimpleNamespace(
+        player_id="up2d7eb7de", name="SpinZero", type="player", available=False, enabled=True, hide_in_ui=False,
+        playback_state="idle", current_media=None, active_source="up2d7eb7de",
+        output_protocols=[SimpleNamespace(output_protocol_id="native"), SimpleNamespace(output_protocol_id="abc")],
+        protocols=[SimpleNamespace(protocol_id="def")],
+    )
+    room = room_from_player(player, {}, lambda u: u)
+    assert room is not None and room.protocol_ids == {"abc", "def"}

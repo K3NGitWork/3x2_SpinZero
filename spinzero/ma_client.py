@@ -35,7 +35,7 @@ from .state import AppState, Room
 
 logger = logging.getLogger(__name__)
 
-CONNECT_TIMEOUT_S = 10
+CONNECT_TIMEOUT_S = 20  # a NAS-hosted server may have to spin up its disk first
 RETRY_S = (2, 5, 10, 30, 60)
 STALE_URL_ATTEMPTS = 3  # failed connects before the live Sendspin host wins over the stored URL
 FIND_SERVER_S = 15  # wait this long for Music Assistant to dial us before asking for its address
@@ -334,7 +334,7 @@ class MAService:
         """An active room that left or went offline falls back to this device, with a toast."""
         s = self._state
         pid = s.active_player_id
-        if pid is None or pid == s.self_player_id:
+        if pid is None or pid == s.self_room_id:
             return
         room = s.rooms.get(pid)
         if room is not None and room.available:
@@ -512,6 +512,11 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
         group_volume=getattr(player, "group_volume", None),
         group_muted=bool(getattr(player, "group_volume_muted", False)),
         members=list(getattr(player, "group_members", None) or []),
+        protocol_ids=frozenset(
+            [str(getattr(p, "output_protocol_id", "")) for p in getattr(player, "output_protocols", None) or []]
+            + [str(getattr(p, "protocol_id", "")) for p in getattr(player, "protocols", None) or []]
+        )
+        - {"", "native"},
         synced_to=getattr(player, "synced_to", None),
         queue_id=queue.queue_id if queue is not None else None,
         title=title,

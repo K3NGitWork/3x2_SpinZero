@@ -58,6 +58,7 @@ class Room:
     group_volume: int | None = None
     group_muted: bool = False
     members: list[str] = field(default_factory=list)  # group members, or players synced to this leader
+    protocol_ids: frozenset[str] = frozenset()  # protocol players it wraps (MA's universal player around a Sendspin client)
     synced_to: str | None = None  # the leader this player follows
     queue_id: str | None = None
     title: str | None = None
@@ -237,7 +238,7 @@ class AppState:
     group_name: str | None = None
     last_track: str | None = None  # "Title · Artist" of the last track, for the idle screen
     has_controller_state: bool = False
-    self_player_id: str | None = None  # our Sendspin client id = our Music Assistant player id
+    self_player_id: str | None = None  # our Sendspin client id (MA's protocol player id for us)
     server_host: str | None = None  # Music Assistant host, learned from the Sendspin connection
 
     # Music Assistant API (the remote side)
@@ -325,15 +326,29 @@ class AppState:
         reconnect if the room is still there (a room that went offline is dropped).
         """
         pid = self.active_player_id
-        if pid is None or pid == self.self_player_id:
+        if pid is None or pid == self.self_room_id:
             return True
         return not self.api_ready or pid not in self.rooms
 
     @property
     def active_room(self) -> Room | None:
         """The active room's API data (this device's own entry when it is active and known)."""
-        pid = self.self_player_id if self.active_is_self else self.active_player_id
+        pid = self.self_room_id if self.active_is_self else self.active_player_id
         return self.rooms.get(pid) if pid else None
+
+    @property
+    def self_room_id(self) -> str | None:
+        """This device's Music Assistant player id.
+
+        MA wraps a Sendspin client in a "universal player" with its own id and
+        lists the Sendspin client id among its protocols, so look it up there.
+        """
+        me = self.self_player_id
+        if me is None:
+            return None
+        if me in self.rooms:
+            return me
+        return next((pid for pid, room in self.rooms.items() if me in room.protocol_ids), me)
 
     def room_label(self, room: Room) -> str:
         """``Kitchen``, or ``Living room + 2`` for a leader with two synced players."""
