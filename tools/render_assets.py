@@ -28,6 +28,7 @@ ICONS: dict[str, str] = {
     "ma_dashed": '<circle cx="12" cy="12" r="9" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="2.5"/>',
     "wifi": '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5v.5"/>',
     "wifi_off": '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M3 3l18 18"/>',
+    "remote": '<rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 18h4"/>',
     "headphones": '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1"/>'
     '<rect x="17" y="14" width="4" height="6" rx="1"/>',
     "shuffle": '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
@@ -49,7 +50,7 @@ ICONS: dict[str, str] = {
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "headphones", "shuffle", "repeat")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "headphones", "shuffle", "repeat")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
     ("pause", 12, 4.0),
     ("power", 12, 2.5),

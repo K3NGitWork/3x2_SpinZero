@@ -43,3 +43,32 @@ def test_yaml_syntax_error_reports_line(tmp_path: Path):
     with pytest.raises(ConfigError) as err:
         load_config(path, create=False)
     assert err.value.message == "YAML SYNTAX ERROR"
+
+
+def test_music_assistant_defaults_to_no_login():
+    ma = parse_config(None).music_assistant
+    assert ma.url == "" and ma.token == "" and not ma.has_login
+
+
+def test_music_assistant_url_needs_a_scheme():
+    with pytest.raises(ConfigError) as err:
+        parse_config({"music_assistant": {"url": "192.168.1.10:8095"}})
+    assert err.value.field == "music_assistant.url"
+
+
+def test_music_assistant_needs_both_username_and_password():
+    with pytest.raises(ConfigError) as err:
+        parse_config({"music_assistant": {"username": "seb"}})
+    assert err.value.field == "music_assistant.password"
+    ma = parse_config({"music_assistant": {"username": "seb", "password": "pw"}}).music_assistant
+    assert ma.has_login
+
+
+def test_music_assistant_env_fills_in_and_file_wins(monkeypatch):
+    monkeypatch.setenv("SPINZERO_MA_TOKEN", "env-token")
+    monkeypatch.setenv("SPINZERO_MA_PASSWORD", "env-pw")
+    assert parse_config(None).music_assistant.token == "env-token"
+    ma = parse_config({"music_assistant": {"token": "file-token", "username": "seb"}}).music_assistant
+    assert ma.token == "file-token" and ma.password == "env-pw"
+    ma = parse_config({"music_assistant": {"username": "seb", "password": "file-pw"}}).music_assistant
+    assert ma.password == "file-pw"

@@ -49,6 +49,25 @@ class SendspinConfig:
 
 
 @dataclass(frozen=True)
+class MusicAssistantConfig:
+    """How to reach the Music Assistant API (rooms, library, queue, sound).
+
+    Every field is optional: the server is found through the Sendspin
+    connection and the login can be typed on the device. Values here win.
+    """
+
+    url: str = ""  # http://192.168.1.10:8095
+    token: str = ""  # long-lived token from Music Assistant > profile
+    username: str = ""
+    password: str = ""
+    verify_ssl: bool = True
+
+    @property
+    def has_login(self) -> bool:
+        return bool(self.token or (self.username and self.password))
+
+
+@dataclass(frozen=True)
 class UIConfig:
     fps_active: int = 20
     fps_idle: int = 2
@@ -67,6 +86,7 @@ class LoggingConfig:
 @dataclass(frozen=True)
 class Config:
     sendspin: SendspinConfig = field(default_factory=SendspinConfig)
+    music_assistant: MusicAssistantConfig = field(default_factory=MusicAssistantConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     path: Path | None = None
@@ -136,6 +156,20 @@ def _parse_sendspin(d: dict[str, Any]) -> SendspinConfig:
     )
 
 
+def _parse_ma(d: dict[str, Any]) -> MusicAssistantConfig:
+    w = "music_assistant"
+    url = (_str(d, "url", w, "") or "").strip().rstrip("/")
+    if url and urlparse(url).scheme not in ("http", "https"):
+        raise ConfigError(f"{w}.url", "NEEDS http:// OR https://")
+    # A value in the file wins over the environment.
+    token = (_str(d, "token", w, "") or "").strip() or os.environ.get("SPINZERO_MA_TOKEN", "").strip()
+    username = (_str(d, "username", w, "") or "").strip()
+    password = (_str(d, "password", w, "") or "") or os.environ.get("SPINZERO_MA_PASSWORD", "")
+    if bool(username) != bool(password) and not token:
+        raise ConfigError(f"{w}.{'password' if username else 'username'}", "SET BOTH USERNAME AND PASSWORD")
+    return MusicAssistantConfig(url=url, token=token, username=username, password=password, verify_ssl=_bool(d, "verify_ssl", w, True))
+
+
 def _parse_ui(d: dict[str, Any]) -> UIConfig:
     w = "ui"
     return UIConfig(
@@ -167,6 +201,7 @@ def parse_config(raw: Any, path: Path | None = None) -> Config:
         logger.warning("Ignoring the home_assistant section: SpinZero 2 has no Home Assistant screen")
     return Config(
         sendspin=_parse_sendspin(_section(raw, "sendspin")),
+        music_assistant=_parse_ma(_section(raw, "music_assistant")),
         ui=_parse_ui(_section(raw, "ui")),
         logging=_parse_logging(_section(raw, "logging")),
         path=path,

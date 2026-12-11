@@ -93,3 +93,35 @@ def lookup(key: str, view: str, *, ctrl: bool = False) -> Action | None:
         return Action.RECONNECT if key == "KEY_R" else None
     screen = NOW_PLAYING
     return screen.get(key) or GLOBAL.get(key)
+
+
+# Text entry (login fields): evdev key -> (plain, shifted) character.
+_PUNCT: dict[str, tuple[str, str]] = {
+    "KEY_SPACE": (" ", " "),
+    "KEY_MINUS": ("-", "_"),
+    "KEY_EQUAL": ("=", "+"),
+    "KEY_DOT": (".", ">"),
+    "KEY_COMMA": (",", "<"),
+    "KEY_SLASH": ("/", "?"),
+    "KEY_SEMICOLON": (";", ":"),
+    "KEY_APOSTROPHE": ("'", '"'),
+    "KEY_LEFTBRACE": ("[", "{"),
+    "KEY_RIGHTBRACE": ("]", "}"),
+    "KEY_BACKSLASH": ("\\", "|"),
+    "KEY_GRAVE": ("`", "~"),
+}
+_SHIFTED_DIGITS = dict(zip("1234567890", "!@#$%^&*()", strict=True))
+
+
+def key_char(key: str, *, shift: bool = False) -> str | None:
+    """The character a key types in a text field (US layout, as printed on the keys)."""
+    if key in _PUNCT:
+        return _PUNCT[key][1 if shift else 0]
+    if not key.startswith("KEY_"):
+        return None
+    name = key[4:]
+    if len(name) == 1 and name.isalpha():
+        return name.upper() if shift else name.lower()
+    if len(name) == 1 and name.isdigit():
+        return _SHIFTED_DIGITS[name] if shift else name
+    return None

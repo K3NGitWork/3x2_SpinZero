@@ -125,3 +125,31 @@ class MockSendspin:
         s = self._state
         pos = max(0, min(s.duration_ms, s.position_ms() + offset_ms))
         s.update(progress_ms=pos, progress_at=time.monotonic())
+
+
+class MockMA:
+    """Pretends to be the Music Assistant API: connects after a short delay."""
+
+    def __init__(self, state: AppState, *, startup_delay_s: float = 1.0) -> None:
+        self._state = state
+        self._delay = startup_delay_s
+        self._wake = asyncio.Event()
+
+    async def run(self) -> None:
+        self._state.update(api_status="connecting", server_host="192.168.1.20")
+        await asyncio.sleep(self._delay)
+        self._state.update(api_status="connected", api_error="")
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+            self._state.update(api_status="connected", api_error="")
+
+    def submit_login(self, server: str, username: str, password: str) -> None:
+        self._state.login.busy = False
+        self._wake.set()
+
+    def reconnect_now(self) -> None:
+        self._wake.set()
+
+    async def shutdown(self) -> None:
+        return None

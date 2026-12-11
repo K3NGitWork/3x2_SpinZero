@@ -18,6 +18,7 @@ import json
 import logging
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any
 
 from aiohttp import ClientError, web
@@ -151,8 +152,10 @@ class SendspinService:
         client.add_pairing_abort_listener(self._on_pairing_abort)
 
         logger.info("Sendspin client id %s, audio device %s", identity.peer_id, audio_device.name)
+        self._state.update(self_player_id=identity.peer_id)
         try:
             if self._config.mode == "connect" and self._config.server_url:
+                self._state.update(server_host=urlparse(self._config.server_url).hostname)
                 await self._connect_loop(self._config.server_url)
             else:
                 await self._listen(identity.peer_id)
@@ -238,6 +241,10 @@ class SendspinService:
                 logger.warning("Handshake with server failed: %s", exc)
             return
         logger.info("Music Assistant connected: %s", current.name)
+        peer = ws.get_extra_info("peername")
+        if isinstance(peer, (tuple, list)) and peer:
+            # Music Assistant dialled us, so its address is the API's host too.
+            self._state.update(server_host=str(peer[0]))
         if previous is not None and self._audio is not None:
             await self._audio.handle_disconnect()
         self._state.update(ma_status="connected", pairing_code=None, ma_error=None)

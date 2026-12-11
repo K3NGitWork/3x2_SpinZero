@@ -20,7 +20,7 @@ from . import __version__, splash
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .display import Display, FramebufferDisplay, ImageDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
-from .keymap import REPEATABLE, Action, lookup
+from .keymap import REPEATABLE, Action, key_char, lookup
 from .state import VIEWS, AppState
 from .ui import UI, Renderer
 
@@ -31,6 +31,7 @@ MAX_CRASHES = 3  # crashes within CRASH_WINDOW_S that end the app
 CRASH_WINDOW_S = 60
 RESTART_DELAY_S = 1.0
 SHUTDOWN_BUDGET_S = 2.0
+MAX_FIELD_CHARS = 128
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +87,8 @@ class App:
         self.mock = mock
         self.renderer = Renderer(seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
-        self.ma: Any = None
+        self.ma: Any = None  # Sendspin: this device as a speaker
+        self.remote: Any = None  # Music Assistant API: login and (later) rooms, library, queue, sound
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
         self._crashes: deque[float] = deque()
@@ -104,16 +106,21 @@ class App:
             importlib.import_module("spinzero.mock")
         else:
             importlib.import_module("spinzero.sendspin_client")
+            importlib.import_module("spinzero.ma_client")
+            importlib.import_module("music_assistant_client")
 
     def _make_services(self) -> None:
         if self.mock:
-            from .mock import MockSendspin
+            from .mock import MockMA, MockSendspin
 
             self.ma = MockSendspin(self.state)
+            self.remote = MockMA(self.state)
             return
+        from .ma_client import MAService
         from .sendspin_client import SendspinService
 
         self.ma = SendspinService(self.config.sendspin, self.state)
+        self.remote = MAService(self.config.music_assistant, self.state)
 
     def stop(self) -> None:
         self._stop.set()
@@ -135,6 +142,7 @@ class App:
         specs += [("input", name, factory) for name, factory in extra or []]
         specs += [
             ("ui", "ui", self.ui.run),
+            ("remote", "music-assistant-api", self.remote.run),
             ("music", "music", self.ma.run),
         ]
         for group, name, factory in specs:
@@ -167,14 +175,17 @@ class App:
             logger.info("Restarting task %s", name)
 
     async def shutdown(self) -> None:
-        """Teardown in order, within SHUTDOWN_BUDGET_S: input, UI, Sendspin, screen.
+        """Teardown in order, within SHUTDOWN_BUDGET_S: input, UI, Music Assistant API, Sendspin, screen.
 
         Sendspin says goodbye and closes the audio stream before its task is
         cancelled, then the panel is blanked and the backlight restored.
         """
         logger.info("Shutting down")
         deadline = time.monotonic() + SHUTDOWN_BUDGET_S
-        for group in ("input", "ui", "music"):
+        for group in ("input", "ui", "remote", "music"):
+            if group == "remote":
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(self.remote.shutdown(), max(0.05, min(0.5, deadline - time.monotonic() - 0.5)))
             if group == "music":
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(self.ma.shutdown(), max(0.1, deadline - time.monotonic() - 0.2))
@@ -202,20 +213,58 @@ class App:
     # -- input -----------------------------------------------------------
 
     def on_key(self, event: KeyEvent) -> None:
+        if event.up:
+            return  # releases matter only for the long press on list screens (later)
         self._last_input = time.monotonic()
         if self.state.dimmed:
             # The first key only wakes the screen.
             self.state.update(dimmed=False)
             self.display.set_dimmed(False)
             return
+        if self.state.login_open and not self.state.help_open and not event.ctrl:
+            if self._login_key(event):
+                return
         action = lookup(event.key, self.state.view, ctrl=event.ctrl)
         if action is None or (event.repeat and action not in REPEATABLE):
             return
         logger.debug("Key %s -> %s", event.key, action.value)
         asyncio.get_running_loop().create_task(self.dispatch(action))
 
-    def on_window_key(self, key: str, ctrl: bool) -> None:
-        self.on_key(KeyEvent(key, ctrl=ctrl))
+    def on_window_key(self, key: str, ctrl: bool, shift: bool = False, up: bool = False) -> None:
+        self.on_key(KeyEvent(key, ctrl=ctrl, shift=shift, up=up))
+
+    def _login_key(self, event: KeyEvent) -> bool:
+        """Typing on the login screen. Returns False for keys that keep their usual meaning (media keys)."""
+        form = self.state.login
+        key = event.key
+        if key == "KEY_ESC":
+            form.dismissed = True
+        elif form.busy:
+            pass
+        elif key in ("KEY_TAB", "KEY_DOWN"):
+            form.focus = form.first_field + (form.focus - form.first_field + 1) % (3 - form.first_field)
+        elif key == "KEY_UP":
+            form.focus = form.first_field + (form.focus - form.first_field - 1) % (3 - form.first_field)
+        elif key == "KEY_BACKSPACE":
+            form.set_value(form.focus, form.value(form.focus)[:-1])
+            form.error = None
+        elif key == "KEY_ENTER":
+            missing = next((i for i in range(form.first_field, 3) if not form.value(i).strip()), None)
+            if form.focus < 2 and form.value(form.focus).strip():
+                form.focus += 1
+            elif missing is not None:
+                form.focus = missing
+            else:
+                self.remote.submit_login(form.server if form.ask_server else "", form.username.strip(), form.password)
+        else:
+            char = key_char(key, shift=event.shift)
+            if char is None:
+                return False
+            if len(form.value(form.focus)) < MAX_FIELD_CHARS:
+                form.set_value(form.focus, form.value(form.focus) + char)
+                form.error = None
+        self.state.touch()
+        return True
 
     async def dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
         s, ma = self.state, self.ma
@@ -260,6 +309,9 @@ class App:
                     await ma.seek_relative(ui.seek_step_s * 1000)
                 case Action.RECONNECT:
                     ma.reconnect_now()
+                    self.remote.reconnect_now()
+                    s.login.dismissed = False
+                    s.touch()
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
 
@@ -278,7 +330,7 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
             done.set()
 
     if isinstance(display, PygameDisplay):
-        task = asyncio.create_task(display.run_events(lambda k, _c: on_key(KeyEvent(k)), done.set))
+        task = asyncio.create_task(display.run_events(lambda k, _c, _s, up: None if up else on_key(KeyEvent(k)), done.set))
     elif not windowed:
         task = asyncio.create_task(EvdevKeyboard(on_key).run())
     else:  # pragma: no cover
@@ -352,6 +404,20 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s = base()
     s.update(ma_status="offline")
     shot("13_offline", s)
+
+    s = base()
+    MockSendspin(s).load_static(0)
+    s.update(api_status="login", server_host="192.168.1.20")
+    s.login.username, s.login.password, s.login.focus = "sebastian", "secret", 2
+    shot("14_login", s)
+
+    s = base()
+    MockSendspin(s).load_static(0)
+    s.update(api_status="login")
+    s.login.ask_server, s.login.focus = True, 0
+    s.login.server, s.login.username = "192.168.1.99", "sebastian"
+    s.login.error = "SERVER NOT FOUND"
+    shot("15_login_error", s)
 
     img = renderer.render_config_error("sendspin.listen_port", "MUST BE 1 TO 65535", wall=wall)
     path = out_dir / "12_config_error.png"

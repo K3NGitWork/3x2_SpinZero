@@ -77,6 +77,8 @@ class Renderer:
             self._help(c, s, wall)
         elif s.ma_status == "pairing" and s.pairing_code:
             self._pairing(c, s, wall, now)
+        elif s.login_open:
+            self._login(c, s, wall, now)
         elif s.has_track:
             return self._now_playing_frame(s, wall, now)
         else:
@@ -171,6 +173,15 @@ class Renderer:
         if s.wifi is not None:
             x -= 12
             c.icon("wifi" if s.wifi else "wifi_off", 12, DIM if s.wifi else RED, x + 6, 8)
+            x -= 6
+        api = {
+            "connected": DIM,
+            "connecting": GRID,
+            "login": ORANGE,
+        }.get(s.api_status, RED)
+        if s.api_status != "off":
+            x -= 11
+            c.icon("remote", 11, api, x + 5.5, 8)
             x -= 6
         x -= 11
         ma = {
@@ -410,18 +421,58 @@ class Renderer:
         c.text(160, 119, ellipsize(s.player_name, font("sans", 12), 280), font("sans", 12), DIM, line_height=15, anchor="m")
         self._footer_hints(c, [("ESC", FG, "CANCEL"), ("FN+H", FG, "HELP")])
 
+    # -- Music Assistant login ----------------------------------------------
+
+    def _login(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
+        """Server (when it could not be found), username and password, typed on the keyboard."""
+        self._status_simple(c, "MUSIC ASSISTANT LOGIN", wall, icons=True, s=s)
+        form = s.login
+        mono = font("mono", 12)
+        label_x, field_x, field_w = 8, 92, 220
+        rows = [("SERVER", 0), ("USER", 1), ("PASSWORD", 2)]
+        for i, (label, index) in enumerate(rows):
+            top = 22 + i * 24
+            focused = index == form.focus and not form.busy
+            editable = index != 0 or form.ask_server
+            c.text(label_x, top + 2, label, mono, FG if focused else DIM, line_height=15, spacing=1)
+            if index == 0 and not form.ask_server:
+                value = s.server_host or "FOUND AUTOMATICALLY"
+                c.text(field_x, top + 2, ellipsize(value, mono, field_w), mono, DIM, line_height=15)
+                continue
+            raw = form.value(index)
+            value = "*" * len(raw) if index == 2 else raw
+            right = c.text_width(value, mono)
+            if right > field_w - 8:  # keep the end (where the cursor is) in view
+                c.text_clipped(field_x, top + 2, field_w, value, mono, FG, line_height=15, offset=right - (field_w - 8))
+                right = field_w - 8
+            else:
+                c.text(field_x, top + 2, value, mono, FG, line_height=15)
+            c.rect(field_x, top + 18, field_w, 1, ORANGE if focused else GRID)
+            if focused and editable and self._phase(now, period=0.5, steps=2) == 1:
+                c.rect(field_x + right + 1, top + 3, 6, 13, ORANGE)
+        y = 96
+        if form.busy:
+            right = c.text(label_x, y, "LOGGING IN", mono, ORANGE, line_height=15, spacing=1)
+            c.dots(right + 6, y + 7, ORANGE, self._phase(now))
+        elif form.error:
+            c.text(label_x, y, ellipsize(form.error, mono, 304), mono, RED, line_height=15, spacing=1)
+        else:
+            c.text(label_x, y, "ONLY A TOKEN IS SAVED, NOT THE PASSWORD", mono, DIM, line_height=15)
+        last = form.focus >= 2
+        self._footer_hints(c, [("ENTER", FG, "LOG IN" if last else "NEXT"), ("TAB", FG, "FIELD"), ("ESC", FG, "LATER")])
+
     # -- Help ----------------------------------------------------------------
 
     def _help(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
         self._status_simple(c, "HELP · NOW PLAYING", wall, icons=False)
         left = [
-            ("3 / 9", DIM, "SCREENS"), ("TAB", FG, "NEXT SCREEN"), ("4 / 6", BLUE, "PREV/NEXT"),
-            ("5", ORANGE, "PLAY/PAUSE"), ("7 / 8", GREEN, "VOLUME"), ("M", FG, "MUTE"),
-            ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"), ("S", FG, "SHUFFLE"),
+            ("4 / 6", BLUE, "PREV/NEXT"), ("5", ORANGE, "PLAY/PAUSE"), ("7 / 8", GREEN, "VOLUME"),
+            ("M", FG, "MUTE"), ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"), ("S", FG, "SHUFFLE"),
+            ("R", FG, "REPEAT"), ("SPACE", FG, "PLAY/PAUSE"),
         ]
         right = [
-            ("R", FG, "REPEAT"), ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"),
-            ("FN+A", FG, "MUTE"), ("FN+S/D", FG, "VOLUME"), ("ESC", FG, "QUIT"),
+            ("FN+Q", FG, "PLAY/PAUSE"), ("FN+W/E", FG, "PREV/NEXT"), ("FN+A", FG, "MUTE"),
+            ("FN+S/D", FG, "VOLUME"), ("CTRL+R", FG, "RETRY/LOGIN"), ("ESC", FG, "QUIT"),
             ("HOLD ESC", FG, "LAUNCHER"), ("FN+H", ORANGE, "CLOSE"),
         ]
         mono = font("mono", 12)

@@ -4,6 +4,10 @@ Network clients and the input task write here; the UI only reads. Every write
 goes through :meth:`AppState.update` (or :meth:`AppState.touch`), which bumps a
 version number and wakes the render loop, so nothing is drawn unless something
 changed.
+
+Two sources feed it: Sendspin (this device as a speaker: audio, now playing,
+its own volume) and the Music Assistant API (login and connection state now;
+rooms, library, queues and sound settings later).
 """
 
 from __future__ import annotations
@@ -18,10 +22,38 @@ if TYPE_CHECKING:
 
 View = Literal["now"]
 MAStatus = Literal["starting", "waiting", "connected", "pairing", "offline", "error"]
+APIStatus = Literal["off", "connecting", "login", "connected", "offline", "error"]
 Playback = Literal["playing", "paused", "stopped"]
 Repeat = Literal["off", "one", "all"]
 
 VIEWS: tuple[View, ...] = ("now",)
+
+
+@dataclass
+class LoginForm:
+    """The Music Assistant login screen: three fields, typed on the keyboard."""
+
+    server: str = ""
+    username: str = ""
+    password: str = ""
+    focus: int = 1  # 0 server, 1 username, 2 password
+    error: str | None = None
+    busy: bool = False
+    ask_server: bool = False  # show the server field (it could not be found by itself)
+    dismissed: bool = False  # Esc: not now; Ctrl+R shows it again
+
+    FIELDS = ("server", "username", "password")
+
+    @property
+    def first_field(self) -> int:
+        return 0 if self.ask_server else 1
+
+    def value(self, index: int) -> str:
+        return getattr(self, self.FIELDS[index])
+
+    def set_value(self, index: int, text: str) -> None:
+        setattr(self, self.FIELDS[index], text)
+
 
 @dataclass
 class AppState:
@@ -52,6 +84,13 @@ class AppState:
     group_name: str | None = None
     last_track: str | None = None  # "Title · Artist" of the last track, for the idle screen
     has_controller_state: bool = False
+    self_player_id: str | None = None  # our Sendspin client id = our Music Assistant player id
+    server_host: str | None = None  # Music Assistant host, learned from the Sendspin connection
+
+    # Music Assistant API (the remote side)
+    api_status: APIStatus = "off"
+    api_error: str | None = None
+    login: LoginForm = field(default_factory=LoginForm)
 
     # device
     wifi: bool | None = None  # None = unknown, False = no network link
@@ -112,6 +151,12 @@ class AppState:
     @property
     def has_track(self) -> bool:
         return bool(self.title)
+
+    @property
+    def login_open(self) -> bool:
+        """Whether the login screen covers the current screen."""
+        return self.api_status == "login" and not self.login.dismissed
+
 
 def format_time(ms: int) -> str:
     """1:42, or 1:02:03 past an hour."""

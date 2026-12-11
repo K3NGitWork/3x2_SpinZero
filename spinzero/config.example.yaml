@@ -16,6 +16,18 @@ sendspin:
   output_delay_ms: 0
   initial_volume: 60
 
+music_assistant:
+  # SpinZero finds the server through the Sendspin connection and asks for
+  # your Music Assistant login on the screen the first time. Set these only to
+  # skip that, or when the server sits behind a proxy.
+  url: null                   # e.g. http://192.168.1.10:8095
+  # Either a long-lived token (Music Assistant > your profile > tokens) ...
+  token: ""                   # or the SPINZERO_MA_TOKEN environment variable
+  # ... or a username and password: SpinZero logs in and keeps a token.
+  username: ""
+  password: ""                # or the SPINZERO_MA_PASSWORD environment variable
+  verify_ssl: true
+
 ui:
   fps_active: 20      # while something animates (marquee, tonearm, progress)
   fps_idle: 2         # when nothing changes

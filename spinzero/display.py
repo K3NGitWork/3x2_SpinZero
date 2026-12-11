@@ -147,11 +147,28 @@ _PYGAME_KEYS = {
     "-": "KEY_MINUS",
     "=": "KEY_EQUAL",
     "f1": "KEY_F1",
+    "f2": "KEY_F2",
+    "f3": "KEY_F3",
+    "f4": "KEY_F4",
+    "f5": "KEY_F5",
+    "backspace": "KEY_BACKSPACE",
+    "delete": "KEY_DELETE",
+    ".": "KEY_DOT",
+    ",": "KEY_COMMA",
+    "/": "KEY_SLASH",
+    ";": "KEY_SEMICOLON",
+    "'": "KEY_APOSTROPHE",
+    "[": "KEY_LEFTBRACE",
+    "]": "KEY_RIGHTBRACE",
+    "\\": "KEY_BACKSLASH",
+    "`": "KEY_GRAVE",
+    "page up": "KEY_PAGEUP",
+    "page down": "KEY_PAGEDOWN",
 }
 
 
 class PygameDisplay(Display):
-    """A 3x scaled desktop window. Keys go to ``on_key(name, ctrl)``."""
+    """A 3x scaled desktop window. Keys go to ``on_key(name, ctrl, shift, up)``."""
 
     def __init__(self, scale: int = 3) -> None:
         import pygame  # optional dependency, only for --windowed
@@ -182,18 +199,18 @@ class PygameDisplay(Display):
         self._dimmed = dimmed
         self._blit()
 
-    async def run_events(self, on_key: Callable[[str, bool], None], on_quit: Callable[[], None]) -> None:
+    async def run_events(self, on_key: Callable[[str, bool, bool, bool], None], on_quit: Callable[[], None]) -> None:
         pg = self._pg
         while True:
             for event in pg.event.get():
                 if event.type == pg.QUIT:
                     on_quit()
                     return
-                if event.type == pg.KEYDOWN:
+                if event.type in (pg.KEYDOWN, pg.KEYUP):
                     name = pg.key.name(event.key)
-                    key = _PYGAME_KEYS.get(name) or (f"KEY_{name.upper()}" if len(name) == 1 else None)
+                    key = _PYGAME_KEYS.get(name) or (f"KEY_{name.upper()}" if len(name) == 1 and name.isalnum() else None)
                     if key:
-                        on_key(key, bool(event.mod & pg.KMOD_CTRL))
+                        on_key(key, bool(event.mod & pg.KMOD_CTRL), bool(event.mod & pg.KMOD_SHIFT), event.type == pg.KEYUP)
             await asyncio.sleep(1 / 60)
 
     def close(self) -> None:
