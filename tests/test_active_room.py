@@ -109,7 +109,7 @@ def test_active_room_that_goes_offline_falls_back_with_a_toast(tmp_path):
     s.rooms["kitchen"].available = False
     svc._check_active_room()  # noqa: SLF001
     assert s.active_player_id is None and s.active_is_self
-    assert "Kitchen is offline" in (s.toast_text(time.monotonic()) or "")
+    assert "Kitchen offline · now on" in (s.toast_text(time.monotonic()) or "")
 
 
 def test_room_from_player_reads_a_music_assistant_player():

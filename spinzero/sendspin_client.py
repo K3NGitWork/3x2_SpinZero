@@ -38,7 +38,6 @@ from aiosendspin.models.types import (
     UndefinedField,
 )
 from aiosendspin.noise.driver import HandshakeAbortedError
-
 from PIL import Image, UnidentifiedImageError
 from sendspin.audio_connector import AudioStreamHandler
 from sendspin.audio_devices import detect_supported_audio_formats, resolve_audio_device

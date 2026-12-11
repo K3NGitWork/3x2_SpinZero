@@ -377,7 +377,7 @@ class AppState:
         if self.active_is_self:
             if room is not None and room.synced_to in self.rooms:
                 return self.room_label(self.rooms[room.synced_to])
-            return self.group_name or self.player_name
+            return self.player_name
         assert room is not None
         return self.room_label(room)
 

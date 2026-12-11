@@ -74,7 +74,7 @@ ICONS: dict[str, str] = {
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "remote", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
     ("check", 12, 3.0),  # key 5 on Rooms
     ("arrow_right", 12, 3.2),  # key 5: open
@@ -82,7 +82,7 @@ SIZES: list[tuple[str, int, float]] = [
     # icons in the boxed 24 px cell at the start of a list row
     *[(n, 14, 1.8) for n in ("search", "pin", "clock", "star", "disc", "cloud", "folder", "artist", "album", "track",
                               "playlist", "radio", "podcast", "audiobook", "play", "shuffle", "speaker", "cast", "group")],
-    *[(n, 24, 1.6) for n in ("search", "cloud")],  # empty and error states
+    *[(n, 24, 1.6) for n in ("search", "cloud", "ma_dashed")],  # empty and error states
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
     *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right", "chevron_down")],
@@ -115,6 +115,10 @@ ARM = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox=
 ARM_PARKED_DEG = -20.0
 ARM_PLAYING_DEG = -2.7
 ARM_FRAMES = 18
+
+LOGIN = """<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none" stroke="{color}" stroke-width="2">
+<circle cx="28" cy="28" r="26"{dash}/><circle cx="28" cy="28" r="17" stroke="#2E2E2E"/><circle cx="28" cy="28" r="6"/>
+<path d="M28 2v6" stroke="#FF5A00"/></svg>"""
 
 ERROR_CONFIG = """<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none"
  stroke="#FF4560" stroke-width="2"><circle cx="28" cy="28" r="26"/><path d="M28 14v18"/>
@@ -178,6 +182,8 @@ def main() -> int:
     art_mask().save(OUT / "art_mask.png", optimize=True)
     render(ERROR_TOKEN).save(OUT / "error_token.png", optimize=True)
     render(ERROR_CONFIG).save(OUT / "error_config.png", optimize=True)
+    render(LOGIN.format(color="#EDEDED", dash="")).save(OUT / "login.png", optimize=True)
+    render(LOGIN.format(color="#FF4560", dash=' stroke-dasharray="5 4"')).save(OUT / "login_no_server.png", optimize=True)
     render(APP_ICON.format(size=256)).convert("RGB").save(OUT / "icon_256.png", optimize=True)
     # APPLaunch icon: 100x100 RGBA with a transparent background, like the stock apps
     launcher = APP_ICON.replace('<rect width="256" height="256" fill="#0E0E0E"/>', "")

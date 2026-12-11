@@ -59,6 +59,7 @@ ROW_TEXT_X = ROW_X + 6 + CELL_PX + 8
 SCROLL_X = 313  # the 2 px scroll track
 STRIP_Y, STRIP_W = 19, 304  # the type filter strip
 HEADER_BG = (0x16, 0x16, 0x16)  # album / playlist header row
+LOGIN_X, LOGIN_W, LOGIN_FIELD_H = 92, 216, 19  # the sign-in column right of the illustration
 SCREEN_H = 170
 SEARCH_MIN_W = 120  # the search field in the status bar
 CRUMB_PARENT_MIN_W = 30  # the level above in the breadcrumb, before it is dropped
@@ -206,10 +207,17 @@ class Renderer:
         else:
             need = c.text_width(trail[1] if trail else label, mono, 1)
         room_w = max(ROOM_MIN_W, min(ROOM_MAX_W, right_edge - 14 - 8 - LABEL_X - need))
-        name = ellipsize(s.active_label, sans, room_w)
-        room_x = right_edge - c.text_width(name, sans) - 14
+        label_text, more = s.active_label, ""
+        head, sep, tail = label_text.rpartition(" + ")
+        if sep and tail.isdigit():  # Living r… +1: the count stays when the name is cut
+            label_text, more = head, f"+{tail}"
+        more_w = c.text_width(more, sans) + 4 if more else 0
+        name = ellipsize(label_text, sans, room_w - more_w)
+        room_x = right_edge - c.text_width(name, sans) - more_w - 14
         c.icon(s.active_icon, 11, FG, room_x + 5.5, 8)
-        c.text(room_x + 14, 0, name, sans, FG, line_height=16)
+        end = c.text(room_x + 14, 0, name, sans, FG, line_height=16)
+        if more:
+            c.text(end + 4, 0, more, sans, DIM, line_height=16)
         left_end = room_x - 8
         if search:
             self._search_field(c, s, left_end, now)
@@ -267,7 +275,7 @@ class Renderer:
         mono = font("mono", 12)
         clock = time.strftime("%H:%M", wall)
         c.text(312, 0, clock, mono, FG, line_height=16, anchor="r")
-        x = 312 - c.text_width(clock, mono) - 6
+        x = 312 - c.text_width(clock, mono) - 5
         # battery: 15x8 outline + 1x4 nub
         if s.battery_pct is not None:
             x -= 16
@@ -276,33 +284,33 @@ class Renderer:
             fill = round(11 * s.battery_pct / 100)
             c.rect(x + 2, 6, fill, 4, col)
             c.rect(x + 15, 6, 1, 4, col)
-            x -= 6
+            x -= 5
         if s.headphones:
             x -= 11
             c.icon("headphones", 11, DIM, x + 5.5, 8)
-            x -= 6
+            x -= 5
         if s.wifi is not None:
             x -= 12
             c.icon("wifi" if s.wifi else "wifi_off", 12, DIM if s.wifi else RED, x + 6, 8)
-            x -= 6
-        api = {
-            "connected": DIM,
-            "connecting": GRID,
-            "login": ORANGE,
-        }.get(s.api_status, RED)
-        if s.api_status != "off":
-            x -= 11
-            c.icon("remote", 11, api, x + 5.5, 8)
-            x -= 6
+            x -= 5
         x -= 11
-        ma = {
+        icon, col = self._ma_link(s)
+        c.icon(icon, 11, col, x + 5.5, 8)
+        return x
+
+    @staticmethod
+    def _ma_link(s: AppState) -> tuple[str, Color]:
+        """One Music Assistant icon for both links (the player and the remote): solid when both work,
+        dashed while waiting, orange when it needs you (pairing, login), red when a link is down."""
+        player = {
             "connected": ("ma", DIM),
             "waiting": ("ma_dashed", DIM),
             "starting": ("ma_dashed", DIM),
             "pairing": ("ma_dashed", ORANGE),
         }.get(s.ma_status, ("ma_dashed", RED))
-        c.icon(ma[0], 11, ma[1], x + 5.5, 8)
-        return x
+        if player[0] != "ma" or s.api_status in ("off", "connected"):
+            return player
+        return {"connecting": ("ma_dashed", DIM), "login": ("ma_dashed", ORANGE)}.get(s.api_status, ("ma_dashed", RED))
 
     def _edge_tabs(self, c: Canvas, left_label: str, right_label: str) -> None:
         mono10 = font("mono", 10)
@@ -477,8 +485,14 @@ class Renderer:
         """The active room under the progress bar: speaker, remote or group icon, then its name."""
         remote = np.remote
         c.icon(np.room_icon, 11, ORANGE if remote else DIM, x + 5.5, y + 7.5)
-        sans12 = font("sans", 12)
-        c.text(x + 16, y, ellipsize(np.room, sans12, width - 16), sans12, FG if remote else DIM, line_height=15)
+        sans12, mono = font("sans", 12), font("mono", 12)
+        if remote:  # Kitchen REMOTE: SpinZero only controls it
+            tag_w = c.text_width(" REMOTE", mono, 1)
+            end = c.text(x + 16, y, ellipsize(np.room, sans12, width - 16 - tag_w), sans12, FG, line_height=15)
+            c.text(end + 4, y, "REMOTE", mono, DIM, line_height=15, spacing=1)
+        else:
+            label = np.room if np.room_icon == "group" else f"{np.room} · This device"
+            c.text(x + 16, y, ellipsize(label, sans12, width - 16), sans12, DIM, line_height=15)
 
     def _title(self, c: Canvas, title: str, fnt, now: float) -> None:  # noqa: ANN001
         a = self._anim
@@ -540,7 +554,10 @@ class Renderer:
             c.text(right + 8, 100, ellipsize(last, sans12, 304 - right - 8), sans12, FG, line_height=15)
         elif np.remote:
             self._room_line(c, np, 16, 100, 288)
-        self._inline_hints(c, 160, 118, [("/", "SEARCH"), ("3", "LIBRARY")])
+        hints = [("/", "SEARCH"), ("3", VIEW_TITLES[view_step("now", -1)])]
+        if last:
+            hints.append(("5", "RESUME"))
+        self._key_caps(c, 160, 119, hints)
         off = GRID
         self._key_bar(
             c,
@@ -580,14 +597,16 @@ class Renderer:
             self._status_bar(c, s, VIEW_TITLES[s.view], wall)
         mono = font("mono", 12)
         key5: tuple[str, str | None] | None = ("check", None)  # key 5's icon and its hold badge
-        if not s.api_ready:
-            c.text(160, 46, "NOT CONNECTED TO", mono, DIM, line_height=15, spacing=1, anchor="m")
-            c.text(160, 62, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=1, anchor="m")
+        if not s.api_ready:  # the remote is down; the player itself may be fine
+            c.icon("ma_dashed", 24, RED, 160, 44)
+            c.text(160, 64, "NOT CONNECTED TO MUSIC ASSISTANT", mono, FG, line_height=15, spacing=0.5, anchor="m")
             if s.api_status in ("login", "error"):
-                self._inline_hints(c, 160, 92, [("CTRL+R", "LOG IN" if s.api_status == "login" else "RETRY")])
+                self._key_caps(c, 160, 80, [("CTRL+R", "LOG IN" if s.api_status == "login" else "RETRY")])
             else:
-                x = c.text(124, 92, "RETRYING", mono, ORANGE, line_height=15, spacing=1)
-                c.dots(x + 6, 99, ORANGE, self._phase(now))
+                w = c.text_width("RETRYING", mono, 1) + 20
+                x = c.text(160 - w / 2, 79, "RETRYING", mono, ORANGE, line_height=15, spacing=1)
+                c.dots(x + 6, 86, ORANGE, self._phase(now))
+            c.text(160, 103, f"MUSIC KEEPS PLAYING ON {s.player_name.upper()}", mono, DIM, line_height=15, spacing=1, anchor="m")
             key5 = None
         elif s.view == "rooms":
             self._rooms(c, s)
@@ -701,6 +720,8 @@ class Renderer:
             state = f"Paused · {title}" if title else "Paused"
         else:
             state = "Idle"
+        if row.depth > 0 and not row.is_self and bright:
+            state = "Member"  # what plays is on the group row above
         if row.is_self:
             state = f"This device · {state}"
         sub_col = FG if playback == "playing" and bright and title else (DIM if bright else DIMMER)
@@ -880,42 +901,58 @@ class Renderer:
     # -- Music Assistant login ----------------------------------------------
 
     def _login(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
-        """Server (when it could not be found), username and password, typed on the keyboard."""
-        self._status_simple(c, "MUSIC ASSISTANT LOGIN", wall, icons=True, s=s)
+        """Sign in to Music Assistant: two boxed fields at a time, typed on the keyboard.
+
+        The server address is asked for only when it could not be found by itself.
+        """
+        self._status_simple(c, "SPINZERO", wall, icons=True, s=s)
         form = s.login
         mono = font("mono", 12)
-        label_x, field_x, field_w = 8, 92, 220
-        rows = [("SERVER", 0), ("USER", 1), ("PASSWORD", 2)]
-        for i, (label, index) in enumerate(rows):
-            top = 22 + i * 24
+        no_server = form.ask_server and form.focus == 0
+        c.paste(r.asset("login_no_server.png" if form.ask_server else "login.png"), 18, 46)
+        x, y = LOGIN_X, 20
+        c.text(x, y, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=1)
+        y += 17
+        title_font = font("mono", 16)
+        c.text(x, y, "SERVER NOT FOUND" if form.ask_server else "SIGN IN", title_font, RED if form.ask_server else FG, line_height=20, spacing=1)
+        y += 24
+        if form.busy:
+            end = c.text(x, y, "SIGNING IN", mono, ORANGE, line_height=15, spacing=1)
+            c.dots(end + 6, y + 7, ORANGE, self._phase(now))
+        elif form.error and not (form.ask_server and form.error == "SERVER NOT FOUND"):
+            c.text(x, y, ellipsize(form.error, mono, LOGIN_W, 1), mono, RED, line_height=15, spacing=1)
+        elif form.ask_server:
+            c.text(x, y, "TYPE ITS ADDRESS, E.G.", mono, DIM, line_height=15, spacing=1)
+            y += 14
+            c.text(x, y, "192.168.1.20", mono, FG, line_height=15)
+        elif s.server_host:
+            end = c.text(x, y, "FOUND", mono, GREEN, line_height=15, spacing=1)
+            c.text(end + 6, y, ellipsize(s.server_host, mono, LOGIN_W - (end + 6 - x)), mono, FG, line_height=15)
+        y += 21
+        # two fields: the focused one and the next (or the one before, on the last field)
+        first = form.first_field
+        shown = [form.focus, form.focus + 1] if form.focus < form.LAST else [form.focus - 1, form.focus]
+        shown = [i for i in shown if i >= first] or [form.focus]
+        labels = {0: "ADDR", 1: "USER", 2: "PASS"}
+        for index in shown:
             focused = index == form.focus and not form.busy
-            editable = index != 0 or form.ask_server
-            c.text(label_x, top + 2, label, mono, FG if focused else DIM, line_height=15, spacing=1)
-            if index == 0 and not form.ask_server:
-                value = s.server_host or "FOUND AUTOMATICALLY"
-                c.text(field_x, top + 2, ellipsize(value, mono, field_w), mono, DIM, line_height=15)
-                continue
+            wrong = focused and form.error is not None and not form.busy and not no_server
+            c.outline(x, y, LOGIN_W, LOGIN_FIELD_H, RED if wrong else (ORANGE if focused else GRID))
+            c.text(x + 6, y + 2, labels[index], mono, DIM, line_height=15, spacing=1)
             raw = form.value(index)
             value = "*" * len(raw) if index == 2 else raw
+            vx, vw = x + 46, LOGIN_W - 46 - 14
             right = c.text_width(value, mono)
-            if right > field_w - 8:  # keep the end (where the cursor is) in view
-                c.text_clipped(field_x, top + 2, field_w, value, mono, FG, line_height=15, offset=right - (field_w - 8))
-                right = field_w - 8
+            if right > vw:  # keep the end (where the cursor is) in view
+                c.text_clipped(vx, y + 2, vw, value, mono, FG, line_height=15, offset=right - vw)
+                right = vw
             else:
-                c.text(field_x, top + 2, value, mono, FG, line_height=15)
-            c.rect(field_x, top + 18, field_w, 1, ORANGE if focused else GRID)
-            if focused and editable and self._phase(now, period=0.5, steps=2) == 1:
-                c.rect(field_x + right + 1, top + 3, 6, 13, ORANGE)
-        y = 96
-        if form.busy:
-            right = c.text(label_x, y, "LOGGING IN", mono, ORANGE, line_height=15, spacing=1)
-            c.dots(right + 6, y + 7, ORANGE, self._phase(now))
-        elif form.error:
-            c.text(label_x, y, ellipsize(form.error, mono, 304), mono, RED, line_height=15, spacing=1)
-        else:
-            c.text(label_x, y, "ONLY A TOKEN IS SAVED, NOT THE PASSWORD", mono, DIM, line_height=15)
-        last = form.focus >= 2
-        self._footer_hints(c, [("ENTER", FG, "LOG IN" if last else "NEXT"), ("TAB", FG, "FIELD"), ("ESC", FG, "LATER")])
+                c.text(vx, y + 2, value, mono, FG, line_height=15)
+            if focused:
+                c.rect(vx + right + 2, y + 4, 6, 11, ORANGE)
+            y += LOGIN_FIELD_H + 3
+        last = form.focus >= form.LAST
+        self._footer_hints(c, [("ENTER", FG, "SIGN IN" if last else "NEXT"), ("ESC", FG, "CANCEL"), ("FN+H", FG, "HELP")])
 
     # -- Help ----------------------------------------------------------------
 

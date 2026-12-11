@@ -289,7 +289,7 @@ class MAService:
             if self._state.rooms:
                 s = self._state
                 if not s.active_is_self:
-                    s.show_toast(f"Lost Music Assistant · back to {s.player_name}", problem=True)
+                    s.show_toast(f"Lost Music Assistant · now on {s.player_name}", problem=True)
                 s.rooms = {}  # the active room falls back to this device until we are back
                 s.touch()
             waiter.cancel()
@@ -341,7 +341,7 @@ class MAService:
         if room is not None and room.available:
             return
         s.active_player_id = None
-        s.show_toast(f"{room.name if room else 'Room'} is offline · back to {s.player_name}", problem=True)
+        s.show_toast(f"{room.name if room else 'Room'} offline · now on {s.player_name}", problem=True)
 
     def _absolute(self, url: str | None) -> str | None:
         if not url:

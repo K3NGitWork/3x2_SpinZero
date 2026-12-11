@@ -618,7 +618,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     shot("20_list_not_connected", s)
 
     s = remote_base(None)
-    s.show_toast("Kitchen is offline · back to SpinZero", seconds=3600, problem=True)
+    s.show_toast("Kitchen offline · now on SpinZero", seconds=3600, problem=True)
     shot("21_toast", s)
 
     img = renderer.render_config_error("sendspin.listen_port", "MUST BE 1 TO 65535", wall=wall)
