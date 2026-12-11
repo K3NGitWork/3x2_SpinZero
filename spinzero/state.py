@@ -46,12 +46,13 @@ def view_step(view: str, step: int) -> View:
 
 @dataclass
 class Room:
-    """One Music Assistant player or group, as Now Playing, routing and (later) the Rooms screen need it."""
+    """One Music Assistant player or group, as Now Playing, routing and the Rooms screen need it."""
 
     player_id: str
     name: str
     is_group_player: bool = False  # a dedicated group player (MA "group" type)
     available: bool = True
+    powered: bool | None = None  # False = switched off (dimmed on Rooms)
     playback: Playback = "stopped"
     volume: int | None = None
     muted: bool = False

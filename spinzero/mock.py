@@ -141,7 +141,7 @@ def mock_rooms() -> dict[str, Room]:
         Room("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
              title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now),
         Room("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
-        Room("bedroom", "Bedroom", volume=20),
+        Room("bedroom", "Bedroom", volume=20, powered=False),
         Room("office", "Office", available=False),
     ]
     return {r.player_id: r for r in rooms}
@@ -210,7 +210,7 @@ class MockMA:
 
     async def set_volume(self, player_id: str, volume: int, *, group: bool | None = None) -> None:
         room = self._room(player_id)
-        if room.uses_group_volume if group is None else group:
+        if group if group is not None else room.uses_group_volume:
             room.group_volume, room.group_muted = volume, False
         else:
             room.volume, room.muted = volume, False
@@ -218,7 +218,7 @@ class MockMA:
 
     async def set_mute(self, player_id: str, muted: bool, *, group: bool | None = None) -> None:
         room = self._room(player_id)
-        if room.uses_group_volume if group is None else group:
+        if group if group is not None else room.uses_group_volume:
             room.group_muted = muted
         else:
             room.muted = muted
@@ -234,6 +234,12 @@ class MockMA:
 
     async def transfer(self, source_player_id: str, target_player_id: str) -> bool:
         rooms = self._state.rooms
+        def leader(pid: str) -> str:
+            return rooms[pid].synced_to or pid
+
+        if leader(source_player_id) == leader(target_player_id):
+            self._state.show_toast("Already playing here")
+            return False
         source, target = rooms[source_player_id], rooms[target_player_id]
         s = self._state
         if source_player_id == s.self_room_id:  # this device plays what Sendspin says

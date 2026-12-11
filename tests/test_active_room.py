@@ -312,3 +312,29 @@ def test_rooms_this_device_goes_over_sendspin():
 
     asyncio.run(go())
     assert s.volume == 65 and s.playback == "paused"
+
+
+def test_rooms_follower_active_marked_and_guards():
+    s, screen, build_rows = _rooms_app()
+    s.update(active_player_id="dining")  # a follower of the living room
+    s.rooms_expanded.add("living")
+    rows = {r.key: r for r in build_rows(s)}
+    assert rows["living/dining"].is_active(s) and not rows["living/living"].is_active(s)
+    assert rows["bedroom"].off
+
+    async def go():
+        s.update(rooms_cursor="living")
+        await screen.move_here()  # dining already plays the living room's queue
+        assert s.active_player_id == "dining"
+        assert "Already playing here" in (s.toast_text(time.monotonic()) or "")
+        s.update(rooms_cursor="office")
+        await screen.change_volume(5)  # unavailable: nothing is sent
+        assert s.rooms["office"].volume is None
+
+    asyncio.run(go())
+
+
+def test_this_device_keeps_its_own_row_while_following():
+    s, _screen, build_rows = _rooms_app()
+    s.rooms[MOCK_SELF_ID].synced_to = "living"
+    assert build_rows(s)[0].key == MOCK_SELF_ID

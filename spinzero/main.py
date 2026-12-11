@@ -34,6 +34,11 @@ CRASH_WINDOW_S = 60
 RESTART_DELAY_S = 1.0
 SHUTDOWN_BUDGET_S = 2.0
 MAX_FIELD_CHARS = 128
+# Actions that still work while the help overlay is open: volume and mute, whichever screen maps them.
+HELP_KEEPS = frozenset({
+    Action.HELP, Action.BACK, Action.VOL_UP, Action.VOL_DOWN, Action.MUTE,
+    Action.ROW_VOL_UP, Action.ROW_VOL_DOWN, Action.ROW_MUTE,
+})
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +320,7 @@ class App:
         s, room = self.state, self.room
         ui = self.config.ui
         try:
-            if s.help_open and action not in (Action.HELP, Action.BACK, Action.VOL_UP, Action.VOL_DOWN, Action.MUTE):
+            if s.help_open and action not in HELP_KEEPS:
                 return
             match action:
                 case Action.HELP:

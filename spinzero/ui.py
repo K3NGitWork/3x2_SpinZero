@@ -37,6 +37,9 @@ CONFIG_PATH_TEXT = "~/.config/SpinZero/config.yaml"
 ROOM_MAX_W = 78  # about 10 characters of the active room in the status bar
 TOAST_Y = 112
 LIST_TOP, ROW_H = 20, 28  # list screens: 4 rows of 28 px
+ROW_RIGHT = 316  # row background width (the scroll mark sits right of it)
+ROW_ICON_X, ROW_TEXT_X = 14, 26  # icon centre and text start in a row
+ROW_VOLUME_X, ROW_CHEVRON_X = 300, 307  # right edge of a row's volume, centre of its group chevron
 
 
 @dataclass
@@ -508,45 +511,37 @@ class Renderer:
 
     def _room_row(self, c: Canvas, s: AppState, row: RoomRow, y: int, *, selected: bool) -> None:
         room = row.room
-        active = (s.active_is_self and row.is_self) or (not s.active_is_self and room.player_id == s.active_player_id and row.depth == 0)
-        usable = row.is_self or room.available
-        if active:
-            c.rect(0, y, 316, ROW_H - 1, WARM)
+        active = row.is_active(s)
+        bright = row.usable and not row.off  # off and unavailable rows are dimmed
+        if active or selected:
+            c.rect(0, y, ROW_RIGHT, ROW_H - 1, WARM if active else SELECTED)
         if selected:
-            c.rect(0, y, 316, ROW_H - 1, SELECTED if not active else WARM)
             c.rect(0, y, 2, ROW_H - 1, FG)
         indent = 14 * row.depth
-        name_col = ORANGE if active else (FG if usable else DIMMER)
-        sub_col = DIM if usable else DIMMER
         icon = "speaker" if row.is_self else ("group" if room.is_group and row.depth == 0 else "cast")
-        c.icon(icon, 11, ORANGE if active else (DIM if usable else DIMMER), 14 + indent, y + 9)
-        # this device: Sendspin knows best what plays here
-        playback, title = (s.playback, s.title) if row.is_self else (room.playback, room.title)
-        if row.uses_group_volume:
-            volume, muted = room.group_volume or 0, room.group_muted
-        elif row.is_self:
-            volume, muted = s.volume, s.muted
-        else:
-            volume, muted = room.volume, room.muted
+        c.icon(icon, 11, ORANGE if active else (DIM if bright else DIMMER), ROW_ICON_X + indent, y + 9)
         mono, sans = font("mono", 12), font("sans", 12)
-        right = 300
         if row.expandable:
-            c.icon("chevron_down" if row.expanded else "chevron_right", 10, DIM, 307, y + 9)
-        if usable and volume is not None:
-            vol = "MUTE" if muted else str(volume)
-            c.text(right, y + 1, vol, mono, RED if muted else (GREEN if usable else DIMMER), line_height=15, anchor="r")
-        name_x = 26 + indent
-        name_w = right - 34 - name_x
-        c.text(name_x, y + 1, ellipsize(group_label(s, row) + (" · THIS DEVICE" if row.is_self else ""), sans, name_w), sans, name_col, line_height=15)
-        if not usable:
+            c.icon("chevron_down" if row.expanded else "chevron_right", 10, DIM, ROW_CHEVRON_X, y + 9)
+        volume, muted = row.volume(s)
+        if row.usable and volume is not None:
+            text, col = ("MUTE", RED) if muted else (str(volume), GREEN if bright else DIMMER)
+            c.text(ROW_VOLUME_X, y + 1, text, mono, col, line_height=15, anchor="r")
+        name_x = ROW_TEXT_X + indent
+        label = group_label(s, row) + (" · THIS DEVICE" if row.is_self else "")
+        name_col = ORANGE if active else (FG if bright else DIMMER)
+        c.text(name_x, y + 1, ellipsize(label, sans, ROW_VOLUME_X - 34 - name_x), sans, name_col, line_height=15)
+        playback, title = row.playing(s)
+        if not row.usable:
             state = "Unavailable"
-        elif playback == "playing":
-            state = f"Playing · {title}" if title else "Playing"
-        elif playback == "paused":
-            state = f"Paused · {title}" if title else "Paused"
+        elif row.off:
+            state = "Off"
+        elif playback in ("playing", "paused"):
+            word = "Playing" if playback == "playing" else "Paused"
+            state = f"{word} · {title}" if title else word
         else:
             state = "Idle"
-        c.text(name_x, y + 14, ellipsize(state, sans, right - name_x), sans, sub_col, line_height=13)
+        c.text(name_x, y + 14, ellipsize(state, sans, ROW_VOLUME_X - name_x), sans, DIM if bright else DIMMER, line_height=13)
 
     def _scroll_mark(self, c: Canvas, top: int, total: int) -> None:
         """A thin bar at the right edge when the list is longer than the screen."""

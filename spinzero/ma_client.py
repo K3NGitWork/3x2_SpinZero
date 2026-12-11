@@ -457,6 +457,9 @@ class MAService:
 
     async def transfer(self, source_player_id: str, target_player_id: str) -> bool:
         """Move the queue (and position) playing in one room to another. True when sent."""
+        if self._queue_id(source_player_id) == self._queue_id(target_player_id):
+            self._state.show_toast("Already playing here")  # e.g. a member of the group that plays it
+            return False
         return await self._call("player_queues.transfer", self._queue_id(source_player_id), self._queue_id(target_player_id), True)
 
 
@@ -518,6 +521,7 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
         name=str(player.name),
         is_group_player=ptype == "group",
         available=bool(getattr(player, "available", True)),
+        powered=getattr(player, "powered", None),
         playback=playback,  # type: ignore[arg-type]
         volume=getattr(player, "volume_level", None),
         muted=bool(getattr(player, "volume_muted", False)),
