@@ -286,8 +286,11 @@ class MAService:
                         unsub()
         finally:
             if self._state.rooms:
-                self._state.rooms = {}  # the active room falls back to this device until we are back
-                self._state.touch()
+                s = self._state
+                if not s.active_is_self:
+                    s.show_toast(f"Lost Music Assistant · back to {s.player_name}")
+                s.rooms = {}  # the active room falls back to this device until we are back
+                s.touch()
             waiter.cancel()
             if not listen.done():
                 listen.cancel()
@@ -337,7 +340,7 @@ class MAService:
         if room is not None and room.available:
             return
         s.active_player_id = None
-        s.show_toast(f"{room.name if room else 'Room'} is offline · back to This device")
+        s.show_toast(f"{room.name if room else 'Room'} is offline · back to {s.player_name}")
 
     def _absolute(self, url: str | None) -> str | None:
         if not url:
@@ -354,8 +357,16 @@ class MAService:
             cache.event.clear()
             while cache.wanted:
                 url, size = next(reversed(cache.wanted))  # newest first: what is on screen now
-                cache.put(url, size, await self._fetch_image(url, size))
-                self._state.touch()
+                try:
+                    image = await self._fetch_image(url, size)
+                except Exception:  # noqa: BLE001 - a bad cover must not stop the others
+                    logger.exception("Cover %s failed", url)
+                    image = None
+                if image is None:
+                    cache.fail(url, size)
+                else:
+                    cache.put(url, size, image)
+                    self._state.touch()
 
     async def _fetch_image(self, url: str, size: int) -> Image.Image | None:
         if self._session is None:
@@ -409,7 +420,7 @@ class MAService:
     async def set_volume(self, player_id: str, volume: int) -> None:
         room = self._state.rooms.get(player_id)
         if room is not None and room.uses_group_volume:
-            room.group_volume = volume  # optimistic; the next player event confirms
+            room.group_volume, room.group_muted = volume, False  # optimistic; the next player event confirms
             self._state.touch()
             await self._call("players.group_volume", player_id, volume)
             return

@@ -54,7 +54,8 @@ pytest
 | --- | --- |
 | `spinzero/main.py` | entry point, key dispatch, dimming, shutdown |
 | `spinzero/sendspin_client.py` | Sendspin player and controller (Music Assistant) |
-| `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token |
+| `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token, rooms, commands for other rooms |
+| `spinzero/control.py` | sends transport and volume to the active room (Sendspin or the API) |
 | `spinzero/ui.py`, `render.py` | screens and drawing |
 | `spinzero/display.py` | framebuffer, window and headless displays |
 | `spinzero/input.py`, `keymap.py` | keyboard, headphone jack, battery; key bindings |

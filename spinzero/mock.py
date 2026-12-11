@@ -211,7 +211,7 @@ class MockMA:
     async def set_volume(self, player_id: str, volume: int) -> None:
         room = self._room(player_id)
         if room.uses_group_volume:
-            room.group_volume = volume
+            room.group_volume, room.group_muted = volume, False
         else:
             room.volume, room.muted = volume, False
         self._state.touch()

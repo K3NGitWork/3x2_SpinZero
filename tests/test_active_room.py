@@ -106,7 +106,7 @@ def test_active_room_that_goes_offline_falls_back_with_a_toast(tmp_path):
     s.rooms["kitchen"].available = False
     svc._check_active_room()  # noqa: SLF001
     assert s.active_player_id is None and s.active_is_self
-    assert "Kitchen" in (s.toast_text(time.monotonic()) or "")
+    assert "Kitchen is offline" in (s.toast_text(time.monotonic()) or "")
 
 
 def test_room_from_player_reads_a_music_assistant_player():
@@ -193,3 +193,37 @@ def test_hold_5_on_a_list_screen(monkeypatch):
         return seen
 
     assert asyncio.run(go()) == [Action.SELECT, Action.SELECT_HOLD, Action.PLAY_PAUSE]
+
+
+def test_hold_5_ignores_a_screen_change_mid_press(monkeypatch):
+    monkeypatch.setitem(keymap.HOLD, "rooms", Action.SELECT_HOLD)
+
+    async def go():
+        cfg = parse_config({"ui": {"dim_after_s": 0, "hold_ms": 200}, "logging": {"file": None}})
+        app = App(cfg, ImageDisplay(), mock=True)
+        seen: list[Action] = []
+
+        async def record(action):
+            seen.append(action)
+
+        app.dispatch = record
+        app.state.update(view="rooms")
+        app.on_key(KeyEvent("KEY_5"))
+        app.state.update(view="library")
+        app.on_key(KeyEvent("KEY_5", up=True))
+        await asyncio.sleep(0.3)
+        return seen
+
+    assert asyncio.run(go()) == []
+
+
+def test_a_failed_cover_is_retried_later(monkeypatch):
+    from spinzero import state as state_mod
+
+    cache = state_mod.ImageCache()
+    assert cache.get("http://x/a.jpg", 120) is None and ("http://x/a.jpg", 120) in cache.wanted
+    cache.fail("http://x/a.jpg", 120)
+    assert cache.get("http://x/a.jpg", 120) is None and not cache.wanted
+    monkeypatch.setattr(state_mod, "IMAGE_RETRY_S", 0)
+    cache.get("http://x/a.jpg", 120)
+    assert ("http://x/a.jpg", 120) in cache.wanted

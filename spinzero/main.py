@@ -91,7 +91,7 @@ class App:
         self.sendspin: Any = None  # Sendspin: this device as a speaker
         self.remote: Any = None  # Music Assistant API: login, rooms (later library, queue, sound)
         self.room: Any = None  # routes transport and volume to the active room
-        self._hold_timer: asyncio.TimerHandle | None = None  # key 5 is down on a screen with a hold action
+        self._hold: tuple[str, asyncio.TimerHandle] | None = None  # key 5 is down: (screen, hold timer)
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
         self._crashes: deque[float] = deque()
@@ -218,10 +218,9 @@ class App:
     # -- input -----------------------------------------------------------
 
     def on_key(self, event: KeyEvent) -> None:
-        if event.key == "KEY_5" and (event.up or self._hold_timer is not None):
-            self._key5_release(event)
-            return
         if event.up:
+            if event.key == "KEY_5":
+                self._key5_released()
             return
         self._last_input = time.monotonic()
         if self.state.dimmed:
@@ -236,9 +235,9 @@ class App:
         if event.key == "KEY_5" and not event.ctrl and not s.help_open and hold_action(s.view) is not None:
             # Acts on release: a short press is the main action, holding is the second one.
             if event.repeat:
-                return  # still held after the hold action fired
-            hold_s = self.config.ui.hold_ms / 1000
-            self._hold_timer = asyncio.get_running_loop().call_later(hold_s, self._key5_held, s.view)
+                return  # the timer decides; auto-repeat changes nothing
+            self._cancel_hold()  # a lost release: start over
+            self._hold = (s.view, asyncio.get_running_loop().call_later(self.config.ui.hold_ms / 1000, self._key5_held))
             return
         action = lookup(event.key, s.view, ctrl=event.ctrl)
         if action is None or (event.repeat and action not in REPEATABLE):
@@ -249,27 +248,27 @@ class App:
         logger.debug("Action %s", action.value)
         asyncio.get_running_loop().create_task(self.dispatch(action))
 
-    def _key5_held(self, view: str) -> None:
+    def _cancel_hold(self) -> None:
+        if self._hold is not None:
+            self._hold[1].cancel()
+            self._hold = None
+
+    def _key5_held(self) -> None:
         """Key 5 is still down after ``ui.hold_ms``: the second action fires once, before release."""
-        self._hold_timer = None
+        assert self._hold is not None
+        view, self._hold = self._hold[0], None
         action = hold_action(view)
         if action is not None and self.state.view == view:
             self._run(action)
 
-    def _key5_release(self, event: KeyEvent) -> None:
-        timer, self._hold_timer = self._hold_timer, None
-        if event.repeat:  # auto-repeat while held: the timer decides
-            self._hold_timer = timer
-            return
-        if not event.up:  # a second press without a release (lost event): start over
-            if timer is not None:
-                timer.cancel()
-            return
-        if timer is None:
-            return  # released after the hold action fired, or 5 acted on press
-        timer.cancel()
-        action = lookup("KEY_5", self.state.view)
-        if action is not None:
+    def _key5_released(self) -> None:
+        """A short press: the main action of the screen where 5 went down."""
+        if self._hold is None:
+            return  # the hold action already fired, or 5 acted on press
+        view = self._hold[0]
+        self._cancel_hold()
+        action = lookup("KEY_5", view)
+        if action is not None and self.state.view == view:
             self._run(action)
 
     def on_window_key(self, key: str, ctrl: bool, shift: bool = False, up: bool = False) -> None:
@@ -492,7 +491,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     shot("20_list_not_connected", s)
 
     s = remote_base(None)
-    s.show_toast("Kitchen is offline · back to This device", seconds=3600)
+    s.show_toast("Kitchen is offline · back to SpinZero", seconds=3600)
     shot("21_toast", s)
 
     img = renderer.render_config_error("sendspin.listen_port", "MUST BE 1 TO 65535", wall=wall)

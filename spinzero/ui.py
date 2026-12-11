@@ -436,7 +436,7 @@ class Renderer:
             c.text(right + 8, 100, ellipsize(last, sans12, 304 - right - 8), sans12, FG, line_height=15)
         elif np.remote:
             self._room_line(c, np, 16, 100, 288)
-        self._inline_hints(c, 160, 118, [("3", "LIBRARY"), ("/", "SEARCH")])
+        self._inline_hints(c, 160, 118, [("/", "SEARCH"), ("3", "LIBRARY")])
         off = GRID
         self._key_bar(
             c,

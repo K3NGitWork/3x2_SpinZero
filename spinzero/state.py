@@ -3,7 +3,8 @@
 Network clients and the input task write here; the UI only reads. Every write
 goes through :meth:`AppState.update` (or :meth:`AppState.touch`), which bumps a
 version number and wakes the render loop, so nothing is drawn unless something
-changed.
+changed. One exception: asking :class:`ImageCache` for a cover that is not
+there yet queues it for the API task to fetch (the UI asks for what it shows).
 
 Two sources feed it: Sendspin (this device as a speaker: audio, now playing,
 its own volume) and the Music Assistant API (every room; library, queues and
@@ -32,8 +33,8 @@ Repeat = Literal["off", "one", "all"]
 VIEWS: tuple[View, ...] = ("rooms", "library", "now", "queue", "sound")
 TAB_LABELS: dict[str, str] = {"rooms": "RMS", "library": "LIB", "now": "NOW", "queue": "QUE", "sound": "SND"}
 VIEW_TITLES: dict[str, str] = {"rooms": "ROOMS", "library": "LIBRARY", "now": "NOW PLAYING", "queue": "QUEUE", "sound": "SOUND"}
-LIST_VIEWS = frozenset({"rooms", "library", "queue", "sound"})
 TOAST_S = 2.0
+IMAGE_RETRY_S = 30
 ART_PX = 120  # covers of other rooms, fetched from Music Assistant's image proxy
 
 
@@ -124,6 +125,7 @@ class ImageCache:
     def __init__(self, capacity: int = 24) -> None:
         self._images: OrderedDict[tuple[str, int], Image.Image | None] = OrderedDict()
         self.wanted: OrderedDict[tuple[str, int], None] = OrderedDict()
+        self._failed: dict[tuple[str, int], float] = {}  # key -> monotonic time of the last failed fetch
         self.capacity = capacity
         self.event = asyncio.Event()
 
@@ -134,6 +136,9 @@ class ImageCache:
         if key in self._images:
             self._images.move_to_end(key)
             return self._images[key]
+        failed_at = self._failed.get(key)
+        if failed_at is not None and time.monotonic() - failed_at < IMAGE_RETRY_S:
+            return None
         if key not in self.wanted:
             self.wanted[key] = None
             while len(self.wanted) > 8:
@@ -141,7 +146,15 @@ class ImageCache:
             self.event.set()
         return None
 
+    def fail(self, url: str, size: int) -> None:
+        """A fetch failed: try again after IMAGE_RETRY_S, when the UI asks again."""
+        self.wanted.pop((url, size), None)
+        self._failed[(url, size)] = time.monotonic()
+        if len(self._failed) > 64:
+            self._failed.clear()
+
     def put(self, url: str, size: int, image: Image.Image | None) -> None:
+        self._failed.pop((url, size), None)
         self._images[(url, size)] = image
         self._images.move_to_end((url, size))
         self.wanted.pop((url, size), None)
@@ -298,10 +311,6 @@ class AppState:
         return self.toast if self.toast and now < self.toast_until else None
 
     @property
-    def has_track(self) -> bool:
-        return bool(self.now_playing().title)
-
-    @property
     def api_ready(self) -> bool:
         return self.api_status == "connected"
 
@@ -312,7 +321,8 @@ class AppState:
         """True when Now Playing and the keys follow this device (Sendspin).
 
         Another room is only followed while the API is connected and the room is
-        known; the choice is kept, so it comes back after a reconnect.
+        known. While the API is down the choice is kept, so it comes back after a
+        reconnect if the room is still there (a room that went offline is dropped).
         """
         pid = self.active_player_id
         if pid is None or pid == self.self_player_id:
