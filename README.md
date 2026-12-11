@@ -10,7 +10,16 @@ SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assis
 
 The keys under the screen match the icons drawn above them.
 
-Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. The Rooms, Library, Queue and Sound screens are being built; for now they show their frame. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player once Rooms lands.
+Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms. Library, Queue and Sound are being built; for now they show their frame.
+
+| Key | Rooms |
+| --- | --- |
+| 4 / 6 | select up / down |
+| 5, Enter | make the selected room active |
+| hold 5 | move the music here (it becomes active) |
+| 7 / 8 | volume of the selected row (group volume on a group, the room's own volume on a member) |
+| Right / Left | open / close a group |
+| P, M | play/pause, mute the selected room |
 
 | Key | Now Playing |
 | --- | --- |
@@ -55,6 +64,7 @@ pytest
 | `spinzero/main.py` | entry point, key dispatch, dimming, shutdown |
 | `spinzero/sendspin_client.py` | Sendspin player and controller (Music Assistant) |
 | `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token, rooms, commands for other rooms |
+| `spinzero/rooms.py` | Rooms screen: rows, selection and actions |
 | `spinzero/control.py` | sends transport and volume to the active room (Sendspin or the API) |
 | `spinzero/ui.py`, `render.py` | screens and drawing |
 | `spinzero/display.py` | framebuffer, window and headless displays |

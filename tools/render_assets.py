@@ -35,6 +35,7 @@ ICONS: dict[str, str] = {
     "repeat": '<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h16M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/>',
     "chevron_left": '<path d="M15 5l-7 7 7 7"/>',
     "chevron_right": '<path d="M9 5l7 7-7 7"/>',
+    "chevron_down": '<path d="M5 9l7 7 7-7"/>',
     "prev": '<path d="M19 5L9 12l10 7z"/><path d="M5 5v14"/>',
     "next": '<path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/>',
     "play": '<path d="M8 5l11 7-11 7z"/>',
@@ -61,7 +62,7 @@ SIZES: list[tuple[str, int, float]] = [
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play", "check")],
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
-    *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right")],
+    *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right", "chevron_down")],
     *[(n, 20, 2.4) for n in ("prev", "next", "vol_down", "vol_up", "vol_mute", "arrow_left", "arrow_right", "arrow_up", "arrow_down")],
 ]
 

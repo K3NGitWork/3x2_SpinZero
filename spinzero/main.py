@@ -22,6 +22,7 @@ from .control import ActiveRoom
 from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
+from .rooms import RoomsScreen
 from .state import AppState, view_step
 from .ui import UI, Renderer
 
@@ -91,6 +92,7 @@ class App:
         self.sendspin: Any = None  # Sendspin: this device as a speaker
         self.remote: Any = None  # Music Assistant API: login, rooms (later library, queue, sound)
         self.room: Any = None  # routes transport and volume to the active room
+        self.rooms: Any = None  # the Rooms screen's actions
         self._hold: tuple[str, asyncio.TimerHandle] | None = None  # key 5 is down: (screen, hold timer)
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
@@ -119,6 +121,7 @@ class App:
             self.sendspin = MockSendspin(self.state)
             self.remote = MockMA(self.state)
             self.room = ActiveRoom(self.state, self.sendspin, self.remote)
+            self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
             return
         from .ma_client import MAService
         from .sendspin_client import SendspinService
@@ -126,6 +129,7 @@ class App:
         self.sendspin = SendspinService(self.config.sendspin, self.state)
         self.remote = MAService(self.config.music_assistant, self.state)
         self.room = ActiveRoom(self.state, self.sendspin, self.remote)
+        self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
 
     def stop(self) -> None:
         self._stop.set()
@@ -356,8 +360,22 @@ class App:
                     self.remote.reconnect_now()
                     s.login.dismissed = False
                     s.touch()
+                case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "rooms":
+                    self.rooms.move(-1 if action is Action.SELECT_UP else 1)
+                case Action.MAKE_ACTIVE:
+                    self.rooms.make_active()
+                case Action.MOVE_HERE:
+                    await self.rooms.move_here()
+                case Action.ROW_PLAY_PAUSE:
+                    await self.rooms.play_pause()
+                case Action.ROW_MUTE:
+                    await self.rooms.toggle_mute()
+                case Action.ROW_VOL_UP | Action.ROW_VOL_DOWN:
+                    await self.rooms.change_volume(ui.volume_step if action is Action.ROW_VOL_UP else -ui.volume_step)
+                case Action.EXPAND | Action.COLLAPSE:
+                    self.rooms.expand(action is Action.EXPAND)
                 case Action.SELECT_UP | Action.SELECT_DOWN | Action.SELECT | Action.SELECT_HOLD:
-                    pass  # the list screens fill in from step 4 on
+                    pass  # Library, Queue and Sound fill in from step 5 on
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
 
@@ -485,6 +503,15 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s = remote_base("kitchen")
     s.update(view="library")
     shot("19_list_frame", s)
+
+    s = remote_base(None)
+    s.update(view="rooms", rooms_cursor="kitchen")
+    shot("22_rooms", s)
+
+    s = remote_base("kitchen")
+    s.rooms_expanded.add("living")
+    s.update(view="rooms", rooms_cursor="living/dining", rooms_top=1)
+    shot("23_rooms_group_open", s)
 
     s = base()
     s.update(view="queue", api_status="offline")

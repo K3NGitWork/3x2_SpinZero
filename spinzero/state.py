@@ -247,6 +247,9 @@ class AppState:
     login: LoginForm = field(default_factory=LoginForm)
     rooms: dict[str, Room] = field(default_factory=dict)  # player_id -> Room, from the API
     active_player_id: str | None = None  # None = this device
+    rooms_cursor: str | None = None  # Rooms screen: key of the selected row
+    rooms_top: int = 0  # Rooms screen: first row on screen
+    rooms_expanded: set[str] = field(default_factory=set)  # Rooms screen: groups shown with their members
     images: ImageCache = field(default_factory=ImageCache, repr=False)
 
     # device

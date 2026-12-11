@@ -16,7 +16,8 @@ from PIL import Image
 
 from . import render as r
 from .keymap import hold_action
-from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, TOAST_BG, Canvas, ellipsize, font
+from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
+from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, SELECTED, TOAST_BG, WARM, Canvas, ellipsize, font
 from .state import TAB_LABELS, VIEW_TITLES, AppState, NowPlaying, format_time, view_step
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ TITLE_X, TITLE_W = 120, 192
 CONFIG_PATH_TEXT = "~/.config/SpinZero/config.yaml"
 ROOM_MAX_W = 78  # about 10 characters of the active room in the status bar
 TOAST_Y = 112
+LIST_TOP, ROW_H = 20, 28  # list screens: 4 rows of 28 px
 
 
 @dataclass
@@ -476,6 +478,8 @@ class Renderer:
             else:
                 x = c.text(124, 92, "RETRYING", mono, ORANGE, line_height=15, spacing=1)
                 c.dots(x + 6, 99, ORANGE, self._phase(now))
+        elif s.view == "rooms":
+            self._rooms(c, s)
         else:
             c.text(160, 54, "COMING SOON", mono, DIM, line_height=15, spacing=1, anchor="m")
         hold = hold_action(s.view) is not None
@@ -490,6 +494,69 @@ class Renderer:
             ],
             self._tabs(s),
         )
+
+    # -- Rooms ----------------------------------------------------------------
+
+    def _rooms(self, c: Canvas, s: AppState) -> None:
+        """Every player and group: icon, name, state and volume; the active room in orange."""
+        rows = build_rows(s)
+        index = selected_index(s, rows)
+        top = visible_top(s, rows)
+        for i, row in enumerate(rows[top : top + VISIBLE_ROWS]):
+            self._room_row(c, s, row, LIST_TOP + i * ROW_H, selected=top + i == index)
+        self._scroll_mark(c, top, len(rows))
+
+    def _room_row(self, c: Canvas, s: AppState, row: RoomRow, y: int, *, selected: bool) -> None:
+        room = row.room
+        active = (s.active_is_self and row.is_self) or (not s.active_is_self and room.player_id == s.active_player_id and row.depth == 0)
+        usable = row.is_self or room.available
+        if active:
+            c.rect(0, y, 316, ROW_H - 1, WARM)
+        if selected:
+            c.rect(0, y, 316, ROW_H - 1, SELECTED if not active else WARM)
+            c.rect(0, y, 2, ROW_H - 1, FG)
+        indent = 14 * row.depth
+        name_col = ORANGE if active else (FG if usable else DIMMER)
+        sub_col = DIM if usable else DIMMER
+        icon = "speaker" if row.is_self else ("group" if room.is_group and row.depth == 0 else "cast")
+        c.icon(icon, 11, ORANGE if active else (DIM if usable else DIMMER), 14 + indent, y + 9)
+        # this device: Sendspin knows best what plays here
+        playback, title = (s.playback, s.title) if row.is_self else (room.playback, room.title)
+        if row.uses_group_volume:
+            volume, muted = room.group_volume or 0, room.group_muted
+        elif row.is_self:
+            volume, muted = s.volume, s.muted
+        else:
+            volume, muted = room.volume, room.muted
+        mono, sans = font("mono", 12), font("sans", 12)
+        right = 300
+        if row.expandable:
+            c.icon("chevron_down" if row.expanded else "chevron_right", 10, DIM, 307, y + 9)
+        if usable and volume is not None:
+            vol = "MUTE" if muted else str(volume)
+            c.text(right, y + 1, vol, mono, RED if muted else (GREEN if usable else DIMMER), line_height=15, anchor="r")
+        name_x = 26 + indent
+        name_w = right - 34 - name_x
+        c.text(name_x, y + 1, ellipsize(group_label(s, row) + (" · THIS DEVICE" if row.is_self else ""), sans, name_w), sans, name_col, line_height=15)
+        if not usable:
+            state = "Unavailable"
+        elif playback == "playing":
+            state = f"Playing · {title}" if title else "Playing"
+        elif playback == "paused":
+            state = f"Paused · {title}" if title else "Paused"
+        else:
+            state = "Idle"
+        c.text(name_x, y + 14, ellipsize(state, sans, right - name_x), sans, sub_col, line_height=13)
+
+    def _scroll_mark(self, c: Canvas, top: int, total: int) -> None:
+        """A thin bar at the right edge when the list is longer than the screen."""
+        if total <= VISIBLE_ROWS:
+            return
+        track = VISIBLE_ROWS * ROW_H
+        h = max(8, round(track * VISIBLE_ROWS / total))
+        y = LIST_TOP + round((track - h) * top / (total - VISIBLE_ROWS))
+        c.rect(317, LIST_TOP, 1, track, GRID)
+        c.rect(316, y, 3, h, DIM)
 
     # -- Pairing -------------------------------------------------------------
 

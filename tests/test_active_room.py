@@ -4,7 +4,6 @@ import asyncio
 import time
 from types import SimpleNamespace
 
-from spinzero import keymap
 from spinzero.config import parse_config
 from spinzero.control import ActiveRoom
 from spinzero.display import ImageDisplay
@@ -163,9 +162,7 @@ def test_room_label_for_a_synced_leader():
 # -- hold 5 -----------------------------------------------------------------
 
 
-def test_hold_5_on_a_list_screen(monkeypatch):
-    monkeypatch.setitem(keymap.HOLD, "rooms", Action.SELECT_HOLD)
-
+def test_hold_5_on_a_list_screen():
     async def go():
         cfg = parse_config({"ui": {"dim_after_s": 0, "hold_ms": 200}, "logging": {"file": None}})
         app = App(cfg, ImageDisplay(), mock=True)
@@ -196,12 +193,10 @@ def test_hold_5_on_a_list_screen(monkeypatch):
         await asyncio.sleep(0.01)
         return seen
 
-    assert asyncio.run(go()) == [Action.SELECT, Action.SELECT_HOLD, Action.PLAY_PAUSE]
+    assert asyncio.run(go()) == [Action.MAKE_ACTIVE, Action.MOVE_HERE, Action.PLAY_PAUSE]
 
 
-def test_hold_5_ignores_a_screen_change_mid_press(monkeypatch):
-    monkeypatch.setitem(keymap.HOLD, "rooms", Action.SELECT_HOLD)
-
+def test_hold_5_ignores_a_screen_change_mid_press():
     async def go():
         cfg = parse_config({"ui": {"dim_after_s": 0, "hold_ms": 200}, "logging": {"file": None}})
         app = App(cfg, ImageDisplay(), mock=True)
@@ -257,3 +252,63 @@ def test_room_from_player_collects_protocol_ids():
     )
     room = room_from_player(player, {}, lambda u: u)
     assert room is not None and room.protocol_ids == {"abc", "def"}
+
+
+# -- Rooms screen -------------------------------------------------------------
+
+
+def _rooms_app():
+    from spinzero.mock import MockMA, MockSendspin
+    from spinzero.rooms import RoomsScreen, build_rows
+
+    s = _connected_state(None)
+    sendspin, remote = MockSendspin(s), MockMA(s)
+    sendspin.load_static(0)
+    s.update(view="rooms")
+    return s, RoomsScreen(s, sendspin, remote), build_rows
+
+
+def test_rooms_rows_this_device_first_followers_under_their_leader():
+    s, _screen, build_rows = _rooms_app()
+    rows = build_rows(s)
+    assert [r.key for r in rows] == [MOCK_SELF_ID, "living", "bedroom", "kitchen", "office"]
+    assert rows[0].is_self and rows[1].expandable and not rows[-1].room.available
+    s.rooms_expanded.add("living")
+    assert [r.key for r in build_rows(s)][1:4] == ["living", "living/living", "living/dining"]
+
+
+def test_rooms_make_active_move_here_and_row_volume():
+    s, screen, build_rows = _rooms_app()
+
+    async def go():
+        screen.move(3)  # kitchen
+        screen.make_active()
+        assert s.active_player_id == "kitchen" and not s.active_is_self
+        screen.move(-2)  # living room group
+        await screen.change_volume(5)
+        assert s.rooms["living"].group_volume == 50 and s.rooms["living"].volume == 50
+        screen.expand(True)
+        screen.move(2)  # dining room, a member
+        await screen.change_volume(-5)
+        assert s.rooms["dining"].volume == 35
+        screen.expand(False)  # Left on a member: back to the closed group
+        assert s.rooms_cursor == "living" and "living" not in s.rooms_expanded
+        await screen.move_here()  # kitchen's music moves to the living room
+        assert s.active_player_id == "living" and s.rooms["living"].title == "Slow Motion"
+        assert "Moved to Living room + Dining room" in (s.toast_text(time.monotonic()) or "")
+        screen.move(10)  # office, offline
+        screen.make_active()
+        assert s.active_player_id == "living"
+
+    asyncio.run(go())
+
+
+def test_rooms_this_device_goes_over_sendspin():
+    s, screen, _ = _rooms_app()
+
+    async def go():
+        await screen.change_volume(5)
+        await screen.play_pause()
+
+    asyncio.run(go())
+    assert s.volume == 65 and s.playback == "paused"

@@ -57,7 +57,7 @@ def test_esc_on_now_playing_quits():
 
 def test_screenshots(tmp_path: Path):
     paths = asyncio.run(render_screenshots(tmp_path))
-    assert len(paths) == 17
+    assert len(paths) == 19
     assert all(p.stat().st_size > 1000 for p in paths)
 
 

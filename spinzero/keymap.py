@@ -49,6 +49,15 @@ class Action(Enum):
     SELECT_DOWN = "select_down"
     SELECT = "select"  # 5 / Enter on a list
     SELECT_HOLD = "select_hold"  # hold 5 on a list
+    # Rooms
+    MAKE_ACTIVE = "make_active"
+    MOVE_HERE = "move_here"
+    ROW_PLAY_PAUSE = "row_play_pause"
+    ROW_MUTE = "row_mute"
+    ROW_VOL_UP = "row_vol_up"
+    ROW_VOL_DOWN = "row_vol_down"
+    EXPAND = "expand"
+    COLLAPSE = "collapse"
 
 
 GO_VIEW: dict[Action, str] = {
@@ -119,17 +128,34 @@ LIST: dict[str, Action] = {
     "KEY_ENTER": Action.SELECT,
 }
 
+# Rooms: 7 / 8 and M act on the selected row, not the active room.
+ROOMS: dict[str, Action] = {
+    **LIST,
+    "KEY_5": Action.MAKE_ACTIVE,
+    "KEY_ENTER": Action.MAKE_ACTIVE,
+    "KEY_P": Action.ROW_PLAY_PAUSE,
+    "KEY_M": Action.ROW_MUTE,
+    "KEY_7": Action.ROW_VOL_DOWN,
+    "KEY_8": Action.ROW_VOL_UP,
+    "KEY_MINUS": Action.ROW_VOL_DOWN,
+    "KEY_EQUAL": Action.ROW_VOL_UP,
+    "KEY_LEFT": Action.COLLAPSE,
+    "KEY_Z": Action.COLLAPSE,
+    "KEY_RIGHT": Action.EXPAND,
+    "KEY_C": Action.EXPAND,
+}
+
 SCREENS: dict[str, dict[str, Action]] = {
     "now": NOW_PLAYING,
-    "rooms": LIST,
+    "rooms": ROOMS,
     "library": LIST,
     "queue": LIST,
     "sound": LIST,
 }
 
 # Screens where holding 5 does something (the key bar shows an orange badge on 5).
-# Rooms (move music here), Library (add track to queue) and Queue (pick up) join in steps 4 to 6.
-HOLD: dict[str, Action] = {}
+# Library (add track to queue) and Queue (pick up) join in steps 5 and 6.
+HOLD: dict[str, Action] = {"rooms": Action.MOVE_HERE}
 
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {
@@ -139,6 +165,8 @@ REPEATABLE = {
     Action.SEEK_FWD,
     Action.SELECT_UP,
     Action.SELECT_DOWN,
+    Action.ROW_VOL_UP,
+    Action.ROW_VOL_DOWN,
 }
 
 

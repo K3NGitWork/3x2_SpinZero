@@ -392,21 +392,23 @@ class MAService:
             return leader.queue_id or leader.player_id
         return (room.queue_id if room else None) or player_id
 
-    async def _call(self, name: str, *args: Any) -> None:
-        """Send a command; a refused one is logged, never raised into the key handler."""
+    async def _call(self, name: str, *args: Any) -> bool:
+        """Send a command; a refused one is logged and toasted, never raised into the key handler."""
         from music_assistant_client.exceptions import MusicAssistantClientException
         from music_assistant_models.errors import MusicAssistantError
 
         client = self._client
         if client is None:
             self._state.show_toast("Not connected to Music Assistant")
-            return
+            return False
         target, method = name.split(".")
         try:
             await getattr(getattr(client, target), method)(*args)
         except (MusicAssistantError, MusicAssistantClientException, aiohttp.ClientError, OSError) as exc:
             logger.warning("Music Assistant refused %s: %s", name, exc)
             self._state.show_toast("Music Assistant refused that")
+            return False
+        return True
 
     async def play_pause(self, player_id: str) -> None:
         await self._call("player_queues.play_pause", self._queue_id(player_id))
@@ -417,11 +419,15 @@ class MAService:
     async def previous_track(self, player_id: str) -> None:
         await self._call("player_queues.previous", self._queue_id(player_id))
 
-    async def set_volume(self, player_id: str, volume: int) -> None:
+    async def set_volume(self, player_id: str, volume: int, *, group: bool | None = None) -> None:
+        """Volume of a room; ``group`` picks group or own volume (default: group volume for a group)."""
         room = self._state.rooms.get(player_id)
-        if room is not None and room.uses_group_volume:
-            room.group_volume, room.group_muted = volume, False  # optimistic; the next player event confirms
-            self._state.touch()
+        if group is None:
+            group = room is not None and room.uses_group_volume
+        if group:
+            if room is not None:
+                room.group_volume, room.group_muted = volume, False  # optimistic; the next player event confirms
+                self._state.touch()
             await self._call("players.group_volume", player_id, volume)
             return
         if room is not None:
@@ -429,9 +435,11 @@ class MAService:
             self._state.touch()
         await self._call("players.volume_set", player_id, volume)
 
-    async def set_mute(self, player_id: str, muted: bool) -> None:
+    async def set_mute(self, player_id: str, muted: bool, *, group: bool | None = None) -> None:
         room = self._state.rooms.get(player_id)
-        if room is not None and room.uses_group_volume:
+        if group is None:
+            group = room is not None and room.uses_group_volume
+        if group:
             await self._call("players.group_volume_mute", player_id, muted)
         else:
             await self._call("players.volume_mute", player_id, muted)
@@ -446,6 +454,10 @@ class MAService:
 
     async def seek(self, player_id: str, position_ms: int) -> None:
         await self._call("player_queues.seek", self._queue_id(player_id), position_ms // 1000)
+
+    async def transfer(self, source_player_id: str, target_player_id: str) -> bool:
+        """Move the queue (and position) playing in one room to another. True when sent."""
+        return await self._call("player_queues.transfer", self._queue_id(source_player_id), self._queue_id(target_player_id), True)
 
 
 # ---------------------------------------------------------------------------

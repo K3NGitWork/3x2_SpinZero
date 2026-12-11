@@ -208,17 +208,17 @@ class MockMA:
     async def previous_track(self, player_id: str) -> None:
         await self._skip(player_id, -1)
 
-    async def set_volume(self, player_id: str, volume: int) -> None:
+    async def set_volume(self, player_id: str, volume: int, *, group: bool | None = None) -> None:
         room = self._room(player_id)
-        if room.uses_group_volume:
+        if room.uses_group_volume if group is None else group:
             room.group_volume, room.group_muted = volume, False
         else:
             room.volume, room.muted = volume, False
         self._state.touch()
 
-    async def set_mute(self, player_id: str, muted: bool) -> None:
+    async def set_mute(self, player_id: str, muted: bool, *, group: bool | None = None) -> None:
         room = self._room(player_id)
-        if room.uses_group_volume:
+        if room.uses_group_volume if group is None else group:
             room.group_muted = muted
         else:
             room.muted = muted
@@ -231,6 +231,20 @@ class MockMA:
     async def set_repeat(self, player_id: str, mode: str) -> None:
         self._room(player_id).repeat = mode  # type: ignore[assignment]
         self._state.touch()
+
+    async def transfer(self, source_player_id: str, target_player_id: str) -> bool:
+        rooms = self._state.rooms
+        source, target = rooms[source_player_id], rooms[target_player_id]
+        s = self._state
+        if source_player_id == s.self_room_id:  # this device plays what Sendspin says
+            source.title, source.artist, source.duration_ms = s.title, s.artist, s.duration_ms
+            source.elapsed_ms, source.elapsed_at, source.playback = s.position_ms(), time.monotonic(), s.playback
+        for field_name in ("title", "artist", "image_url", "duration_ms", "shuffle", "repeat"):
+            setattr(target, field_name, getattr(source, field_name))
+        target.elapsed_ms, target.elapsed_at, target.playback = source.position_ms(), time.monotonic(), "playing"
+        source.playback, source.title, source.artist, source.image_url = "stopped", None, None, None
+        self._state.touch()
+        return True
 
     async def seek(self, player_id: str, position_ms: int) -> None:
         room = self._room(player_id)
