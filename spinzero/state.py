@@ -78,6 +78,7 @@ class Room:
     elapsed_at: float = 0.0  # time.monotonic() when elapsed_ms was valid
     shuffle: bool = False
     repeat: Repeat = "off"
+    provider: str = ""  # the Music Assistant provider domain the current track plays from
 
     @property
     def queue_key(self) -> str:
@@ -132,6 +133,7 @@ class NowPlaying:
     art: Image.Image | None
     art_key: tuple  # changes when the art changes (render caches)
     remote: bool  # another room, controlled over the API
+    provider: str = ""  # where the track plays from (filesystem_local, spotify…), "" when unknown
 
 
 class ImageCache:
@@ -454,6 +456,7 @@ class AppState:
                 art=self.artwork,
                 art_key=("self", self.artwork_version),
                 remote=False,
+                provider=self_room.provider if (self_room := self.rooms.get(self.self_room_id or "")) and self.title else "",
             )
         room = self.active_room
         assert room is not None
@@ -473,6 +476,7 @@ class AppState:
             art=art,
             art_key=("room", room.image_url, art is not None),
             remote=True,
+            provider=room.provider,
         )
 
     @property

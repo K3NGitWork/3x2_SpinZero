@@ -22,7 +22,7 @@ import contextlib
 import io
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -30,7 +30,7 @@ import aiohttp
 from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
-from .library import FILTERS, PAGE, LibItem, album_actions, all_tracks_row
+from .library import FILTERS, PAGE, PROVIDER_ORDER, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore, looks_like_home_assistant_token
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings, merge_dsp, settings_from_dsp
@@ -51,6 +51,19 @@ class LoginError(Exception):
         self.ask_server = ask_server  # the server address is the problem: show its field
 
 
+# The API schema from which these music/* calls take limit and offset
+# (music_assistant_client.constants). Older servers get the whole list at once.
+PAGED_LISTING_SCHEMA = {
+    "get_album_tracks": 89,
+    "get_artist_albums": 92,
+    "get_artist_tracks": 92,
+    "get_playlist_tracks": 93,
+    "get_podcast_episodes": 93,
+    "browse": 94,
+}
+GROUP_MUTE_SCHEMA = 101  # players/cmd/group_volume_mute
+
+
 class MAService:
     """Owns the Music Assistant API connection."""
 
@@ -64,6 +77,7 @@ class MAService:
         self._login_request: tuple[str, str, str] | None = None
         self._connected = False
         self._base_url = ""  # the server URL in use, for relative image paths
+        self._unpaged: dict[tuple[str, ...], list[Any]] = {}  # see _page
         # Told about every update: None after the rooms changed, a queue id when that queue's tracks changed.
         self.on_update: Callable[[str | None], None] | None = None
 
@@ -459,7 +473,11 @@ class MAService:
         room = self._state.rooms.get(player_id)
         if group is None:
             group = room is not None and room.uses_group_volume
-        if group:
+        if group and self._schema() < GROUP_MUTE_SCHEMA and room is not None and room.members:
+            # older servers have no group mute: mute every member instead
+            for member in room.members:
+                await self._call("players.volume_mute", member, muted)
+        elif group:
             await self._call("players.group_volume_mute", player_id, muted)
         else:
             await self._call("players.volume_mute", player_id, muted)
@@ -520,10 +538,10 @@ class MAService:
         if source == "services":
             return [self._item(i) for i in await m.browse(None)], True
         if source.startswith("browse:"):
-            items = await m.browse(source[7:], limit=PAGE, offset=offset)
+            items = await self._page(m.browse, (source[7:],), offset)
             return [self._item(i) for i in items], len(items) < PAGE
         if source == "artist_tracks" and parent is not None:
-            items = await m.get_artist_tracks(*item_ref(parent), limit=PAGE, offset=offset)
+            items = await self._page(m.get_artist_tracks, item_ref(parent), offset)
             return [self._item(i) for i in items], len(items) < PAGE
         if source == "item" and parent is not None:
             return await self._open(parent, offset)
@@ -552,21 +570,40 @@ class MAService:
         if parent.media_type == "artist":
             if offset == 0:
                 head.append(all_tracks_row(parent))
-            albums = await m.get_artist_albums(*ref, limit=PAGE, offset=offset)
+            albums = await self._page(m.get_artist_albums, ref, offset)
             return head + [self._item(i) for i in albums], len(albums) < PAGE
         if parent.media_type in ("album", "playlist") and offset == 0:
             head = album_actions()
         if parent.media_type == "album":
-            tracks = await m.get_album_tracks(*ref, limit=PAGE, offset=offset)
+            tracks = await self._page(m.get_album_tracks, ref, offset)
         elif parent.media_type == "playlist":
-            tracks = await m.get_playlist_tracks(*ref, limit=PAGE, offset=offset)
+            tracks = await self._page(m.get_playlist_tracks, ref, offset)
         elif parent.media_type == "podcast":
-            tracks = await m.get_podcast_episodes(*ref, limit=PAGE, offset=offset)
+            tracks = await self._page(m.get_podcast_episodes, ref, offset)
         elif parent.media_type == "folder" and parent.source.startswith("browse:"):
-            tracks = await m.browse(parent.source[7:], limit=PAGE, offset=offset)
+            tracks = await self._page(m.browse, (parent.source[7:],), offset)
         else:
             return [], True
         return head + [self._item(t) for t in tracks], len(tracks) < PAGE
+
+    def _schema(self) -> int:
+        """The server's API schema version (a high number until connected, so nothing is held back)."""
+        info = self._client.server_info if self._client is not None else None
+        return info.schema_version if info is not None else 10_000
+
+    async def _page(self, call: Callable[..., Awaitable[list[Any]]], args: tuple[str, ...], offset: int) -> list[Any]:
+        """One PAGE of a music listing from ``offset``.
+
+        Servers with an API schema below PAGED_LISTING_SCHEMA[call] refuse limit and
+        offset on these calls (the client raises "Command not available"), so there the
+        whole list is fetched once and the following pages are cut from that copy.
+        """
+        if self._schema() >= PAGED_LISTING_SCHEMA.get(call.__name__, 0):
+            return list(await call(*args, limit=PAGE, offset=offset))
+        key = (call.__name__, *args)
+        if offset == 0 or key not in self._unpaged:
+            self._unpaged = {key: list(await call(*args))}  # only the list being scrolled is kept
+        return self._unpaged[key][offset : offset + PAGE]
 
     async def resolve(self, item: LibItem) -> LibItem:
         """A pinned item (only its uri is kept) as a full item, so it can be opened."""
@@ -603,7 +640,7 @@ class MAService:
         except (ActionUnavailable, UnsupportedFeaturedException) as exc:
             raise NotImplementedError(str(exc)) from exc
 
-    def _config(self) -> Any:
+    def _config_api(self) -> Any:
         """The client's config API (player DSP settings live there)."""
         if self._client is None:
             raise ConnectionError("not connected to Music Assistant")
@@ -611,11 +648,11 @@ class MAService:
 
     async def sound_get(self, player_id: str) -> SoundSettings:
         """SpinZero's sound settings in the player's DSP chain."""
-        return settings_from_dsp(await self._dsp(self._config().get_player_dsp_config(player_id)))
+        return settings_from_dsp(await self._dsp(self._config_api().get_player_dsp_config(player_id)))
 
     async def sound_save(self, player_id: str, settings: SoundSettings) -> None:
         """Write the settings into the player's DSP chain, keeping every filter SpinZero does not own."""
-        config = self._config()
+        config = self._config_api()
         current = await self._dsp(config.get_player_dsp_config(player_id))
         await self._dsp(config.save_player_dsp_config(player_id, merge_dsp(current, settings)))
 
@@ -700,6 +737,11 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
     current = getattr(queue, "current_item", None) if queue is not None else None
     title = getattr(media, "title", None) or (getattr(current, "name", None) if current is not None else None)
     repeat = _enum(getattr(queue, "repeat_mode", "off")) if queue is not None else "off"
+    if current is not None:
+        provider = queue_item_provider(current)
+    else:  # another source (AirPlay, Spotify Connect…): the scheme of what plays, spotify://track/…
+        uri = str(getattr(media, "uri", "") or "")
+        provider = uri.split("://")[0] if "://" in uri and not uri.startswith(("http", "library")) else ""
     return Room(
         player_id=player.player_id,
         name=str(player.name),
@@ -729,6 +771,7 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
         elapsed_at=time.monotonic(),
         shuffle=bool(getattr(queue, "shuffle_enabled", False)) if queue is not None else False,
         repeat=repeat if repeat in ("off", "one", "all") else "off",  # type: ignore[arg-type]
+        provider=provider,
     )
 
 
@@ -760,7 +803,29 @@ def queue_row_from_ma(item: Any) -> QueueRow:
         subtitle = SUBTITLES.get(_enum(getattr(media, "media_type", "")), "")
     duration = getattr(item, "duration", None) or getattr(media, "duration", None)
     uri = str(getattr(media, "uri", "") or "") if media is not None else ""
-    return QueueRow(str(item.queue_item_id), title, subtitle, int(duration) if isinstance(duration, int | float) else 0, uri)
+    return QueueRow(str(item.queue_item_id), title, subtitle, int(duration) if isinstance(duration, int | float) else 0, uri,
+                    queue_item_provider(item))
+
+
+def queue_item_provider(item: Any) -> str:
+    """Where a queue item plays from: the stream MA picked once it has, else the track's own providers."""
+    stream = getattr(item, "streamdetails", None)
+    provider = str(getattr(stream, "provider", "") or "").split("--")[0] if stream is not None else ""
+    if provider and provider != "library":
+        return provider
+    media = getattr(item, "media_item", None)
+    return provider_of(media) if media is not None else ""
+
+
+def provider_of(item: Any) -> str:
+    """The provider domain an item plays from: an available mapping, local and media servers first."""
+    domains = [str(getattr(m, "provider_domain", "") or "") for m in getattr(item, "provider_mappings", None) or []
+               if getattr(m, "available", True)]
+    domains = [d for d in domains if d and d != "library"]
+    if domains:
+        return min(domains, key=lambda d: (PROVIDER_ORDER.index(d) if d in PROVIDER_ORDER else len(PROVIDER_ORDER), d))
+    provider = str(getattr(item, "provider", "") or "").split("--")[0]  # an instance id: spotify--x7Fq
+    return "" if provider == "library" else provider
 
 
 def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:
@@ -787,4 +852,5 @@ def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:
         name, subtitle, "media", media_type, uri, image_url=image_url, icon=media_type or "track", payload=item,
         duration_s=int(duration) if isinstance(duration, int | float) else 0,
         number=int(number) if isinstance(number, int) else 0,
+        provider=provider_of(item),
     )

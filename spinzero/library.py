@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 PAGE = 50
 LOAD_AHEAD = 5  # load the next page when the selection is this close to the end
 SEARCH_DELAY_S = 0.3  # search after the last key
+LOAD_TIMEOUT_S = 15  # a list that takes longer is asked for again, once
 
 # media types that start playback when chosen, and those that open a list
 TRACK_TYPES = frozenset({"track", "radio", "podcast_episode", "audiobook"})
@@ -65,6 +66,25 @@ LIBRARY_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("Audiobooks", "audiobook"),
 )
 
+# the short tag a media row ends with, by Music Assistant provider domain; other domains get their first letters
+PROVIDER_TAGS = {
+    "filesystem_local": "LOCAL", "filesystem_smb": "LOCAL", "filesystem_nfs": "LOCAL",
+    "plex": "PLEX", "spotify": "SPOT", "spotify_connect": "SPOT", "tidal": "TIDAL", "qobuz": "QOBZ",
+    "deezer": "DEEZ", "ytmusic": "YT", "apple_music": "APPL", "jellyfin": "JELLY", "opensubsonic": "SUBS",
+    "subsonic": "SUBS", "soundcloud": "SC", "radiobrowser": "RADIO", "tunein": "TUNE", "audiobookshelf": "ABS",
+    "podcastfeed": "FEED", "itunes_podcasts": "POD", "bandcamp": "BAND", "builtin": "URL",
+}
+PROVIDER_TAG_CHARS = 5
+# when one item plays from several providers, the tag names the first of these it has
+PROVIDER_ORDER = ("filesystem_local", "filesystem_smb", "filesystem_nfs", "plex", "jellyfin", "opensubsonic", "subsonic")
+
+
+def provider_tag(domain: str) -> str:
+    """The short tag for a provider domain ("" for none)."""
+    if not domain or domain == "library":
+        return ""
+    return PROVIDER_TAGS.get(domain) or domain.split("_")[0][:PROVIDER_TAG_CHARS].upper()
+
 
 @dataclass
 class LibItem:
@@ -83,6 +103,7 @@ class LibItem:
     payload: Any = None  # the Music Assistant item, for follow-up calls
     duration_s: int = 0  # tracks: shown on album and playlist pages
     number: int = 0  # tracks: position on the album
+    provider: str = ""  # media: the Music Assistant provider domain it plays from (filesystem_local, spotify…)
 
     @property
     def plays(self) -> bool:
@@ -225,7 +246,8 @@ def all_tracks_row(artist: LibItem) -> LibItem:
 
 def detail_header(parent: LibItem) -> LibItem:
     """The small header of an album or playlist: cover, title, artist (track count added when drawn)."""
-    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, parent.uri, image_url=parent.image_url, icon=parent.icon or parent.media_type)
+    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, parent.uri, image_url=parent.image_url, icon=parent.icon or parent.media_type,
+                   provider=parent.provider)
 
 
 def with_headings(items: list[LibItem]) -> list[LibItem]:
@@ -423,8 +445,11 @@ class LibraryScreen:
 
     async def _load_page(self, page: ListPage, gen: int, offset: int) -> None:
         try:
-            items, done = await self._remote.children(page.source, page.parent, offset, page.filter)
+            items, done = await self._fetch(page, offset)
             error = None
+        except TimeoutError:
+            logger.warning("Loading %s timed out twice (%d s each)", page.source, LOAD_TIMEOUT_S)
+            items, done, error = [], True, "NO ANSWER FROM MUSIC ASSISTANT"
         except Exception as exc:  # noqa: BLE001 - shown on the page
             logger.warning("Loading %s failed: %s", page.source, exc)
             name = page.parent.title.upper() if page.parent is not None else page.title.upper()
@@ -432,13 +457,33 @@ class LibraryScreen:
         if page.generation != gen:
             return
         first = not page.items
-        if first and page.is_tracklist and page.parent is not None:
+        if first and page.is_tracklist and page.parent is not None and error is None:  # no "0 tracks" header over an error
             items = [detail_header(page.parent), *items]
         page.items.extend(items)
         if first:
             page.first_selectable()
         page.done, page.error, page.loading = done, error, False
         self._state.touch()
+
+    async def _fetch(self, page: ListPage, offset: int) -> tuple[list[LibItem], bool]:
+        """One page from Music Assistant. A request that hangs (a sleeping disk spinning up,
+        a slow provider) is asked again once, then reported (5 tries again)."""
+        for attempt in (1, 2):
+            try:
+                return await asyncio.wait_for(self._remote.children(page.source, page.parent, offset, page.filter), LOAD_TIMEOUT_S)
+            except TimeoutError:
+                if attempt == 2:
+                    raise
+                logger.info("Loading %s took over %d s, asking again", page.source, LOAD_TIMEOUT_S)
+        raise AssertionError("unreachable")
+
+    def retry(self) -> bool:
+        """5 on a list that failed to load: load it again. False when there is nothing to retry."""
+        page = self.page
+        if page.items or page.loading or not page.error or page.source == "search":
+            return False
+        self._reload(page)
+        return True
 
     # -- actions on the selected row -------------------------------------------
 
@@ -447,6 +492,7 @@ class LibraryScreen:
         page = self.page
         item = page.selected_item()
         if item is None:
+            self.retry()
             return
         if item.kind == "action" and item.action == "search":
             self.open_search()

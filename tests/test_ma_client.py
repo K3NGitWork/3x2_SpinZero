@@ -120,6 +120,102 @@ def test_hiding_the_server_row_moves_focus_off_it():
     assert form.focus == 2
 
 
+class _OldServerMusic:
+    """Mimics music_assistant_client on a server whose schema refuses limit/offset on track listings."""
+
+    def __init__(self, n: int) -> None:
+        self.tracks = [type("Track", (), {"media_type": "track", "name": f"T{i}", "uri": f"x://track/{i}"})() for i in range(n)]
+        self.calls: list[dict] = []
+
+    async def get_playlist_tracks(self, item_id, provider, **kw):
+        self.calls.append(kw)
+        if "limit" in kw or "offset" in kw:
+            raise RuntimeError("Command not available due to incompatible server version")
+        return self.tracks
+
+
+def _with_fake_client(service, music, schema):
+    service._client = type("Client", (), {"server_info": type("Info", (), {"schema_version": schema})(), "music": music})()
+    service._client.get_media_item_image_url = lambda *_a, **_k: None
+
+
+def test_old_server_gets_whole_playlist_once_and_pages_locally(tmp_path):
+    from spinzero.library import PAGE, LibItem
+
+    service, _ = _service(tmp_path)
+    music = _OldServerMusic(PAGE + 5)
+    _with_fake_client(service, music, schema=80)
+    playlist = LibItem("Mix", kind="media", media_type="playlist", uri="library://playlist/7")
+
+    async def go():
+        first, done1 = await service.children("item", playlist, 0, "all")
+        second, done2 = await service.children("item", playlist, PAGE, "all")
+        return first, done1, second, done2
+
+    first, done1, second, done2 = asyncio.run(go())
+    assert [i.title for i in first if i.is_track][:2] == ["T0", "T1"] and not done1
+    assert [i.title for i in second] == [f"T{i}" for i in range(PAGE, PAGE + 5)] and done2
+    assert music.calls == [{}]  # one unpaged call, the second page came from the copy
+
+
+def test_new_server_pages_on_the_server(tmp_path):
+    from spinzero.library import PAGE, LibItem
+
+    service, _ = _service(tmp_path)
+
+    class NewMusic(_OldServerMusic):
+        async def get_playlist_tracks(self, item_id, provider, **kw):
+            self.calls.append(kw)
+            return self.tracks[kw["offset"] : kw["offset"] + kw["limit"]]
+
+    music = NewMusic(3)
+    _with_fake_client(service, music, schema=130)
+    playlist = LibItem("Mix", kind="media", media_type="playlist", uri="library://playlist/7")
+    asyncio.run(service.children("item", playlist, 0, "all"))
+    assert music.calls == [{"limit": PAGE, "offset": 0}]
+
+
+def test_paging_schemas_match_the_client_library():
+    from music_assistant_client import constants as c
+
+    from spinzero.ma_client import PAGED_LISTING_SCHEMA
+
+    assert PAGED_LISTING_SCHEMA == {
+        "get_album_tracks": c.ALBUM_TRACKS_LISTING_SCHEMA_VERSION,
+        "get_artist_albums": c.ARTIST_LISTING_SCHEMA_VERSION,
+        "get_artist_tracks": c.ARTIST_LISTING_SCHEMA_VERSION,
+        "get_playlist_tracks": c.PLAYLIST_PODCAST_LISTING_SCHEMA_VERSION,
+        "get_podcast_episodes": c.PLAYLIST_PODCAST_LISTING_SCHEMA_VERSION,
+        "browse": c.VERSIONS_BROWSE_LISTING_SCHEMA_VERSION,
+    }
+
+
+def test_sound_settings_reach_the_config_api(tmp_path):
+    """self._config is the SpinZero config, so the client's config API needs its own name."""
+    from spinzero.sound import SoundSettings
+
+    service, _ = _service(tmp_path)
+    saved = []
+
+    class ConfigApi:
+        async def get_player_dsp_config(self, player_id):
+            return type("DSP", (), {"enabled": False, "filters": []})()
+
+        async def save_player_dsp_config(self, player_id, config):
+            saved.append((player_id, config))
+            return config
+
+    service._client = type("Client", (), {"config": ConfigApi(), "server_info": None})()
+
+    async def go():
+        got = await service.sound_get("kitchen")
+        await service.sound_save("kitchen", SoundSettings(bass=2))
+        return got
+
+    assert asyncio.run(go()) == SoundSettings()
+    assert saved and saved[0][0] == "kitchen"
+
+
 def test_home_assistant_tokens_are_told_apart_from_music_assistant_ones():
     import base64
     import json

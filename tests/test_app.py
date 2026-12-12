@@ -47,12 +47,36 @@ def test_mock_session():
     assert app.ui.frames_pushed > 3
 
 
-def test_esc_on_now_playing_quits():
+def test_short_esc_on_now_playing_only_hints_and_held_esc_quits():
+    from spinzero.input import ESC_HOLD
+
     async def script(app: App):
         _press(app, "KEY_ESC")
+        await asyncio.sleep(0.05)
+        assert not app._stop.is_set()  # noqa: SLF001
+        assert app.state.toast == "Hold Esc to quit"
+        app.state.update(view="queue")
+        _press(app, ESC_HOLD)  # quits from any screen
         await asyncio.wait_for(app._stop.wait(), 1)  # noqa: SLF001
 
     asyncio.run(_run(script))
+
+
+def test_keyboard_turns_a_held_esc_into_one_quit_event():
+    from spinzero.input import ESC_HOLD, EvdevKeyboard
+
+    async def go():
+        got = []
+        kb = EvdevKeyboard(lambda e: got.append(e.key))
+        kb._handle("KEY_ESC", 1)  # noqa: SLF001
+        kb._handle("KEY_ESC", 0)  # noqa: SLF001 - short press: Esc on release
+        kb._handle("KEY_ESC", 1)  # noqa: SLF001
+        await asyncio.sleep(0.7)
+        kb._handle("KEY_ESC", 2)  # noqa: SLF001 - auto-repeat changes nothing
+        kb._handle("KEY_ESC", 0)  # noqa: SLF001 - release after the hold sends nothing
+        return got
+
+    assert asyncio.run(go()) == ["KEY_ESC", ESC_HOLD]
 
 
 def test_screenshots(tmp_path: Path):

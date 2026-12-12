@@ -16,6 +16,8 @@ The keys under the screen match the icons drawn above them.
 
 Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms.
 
+A small tag at the end of a library row, a queue row and the artist line on Now Playing says where the music comes from: LOCAL for your own files, or the service (PLEX, SPOT, TIDAL, QOBZ, YT and so on). When a track is in several places, local files and media servers win; in the queue it is the stream Music Assistant picked.
+
 | Key | Rooms |
 | --- | --- |
 | 4 / 6 | select up / down |
@@ -68,9 +70,10 @@ Sound settings are saved in Music Assistant, in the speaker's DSP chain (about 0
 | M, S, R | mute, shuffle, repeat |
 | Fn+H | help |
 | Ctrl+R | reconnect, show the Music Assistant login again |
-| Esc | quit (on other screens: back to Now Playing) |
+| Esc | back (on other screens: back to Now Playing) |
+| hold Esc | quit SpinZero, from any screen |
 
-Holding Esc goes back to the launcher, as in every CardputerZero app. Quitting stops playback.
+Hold Esc for about half a second to quit and go back to the launcher. Quitting stops playback. A short Esc never quits.
 
 ## Install
 
@@ -133,7 +136,7 @@ ssh pi@cardputerzero.local 'mkdir -p ~/.config/SpinZero && install -m 600 /usr/s
 
 **Or edit it on the device:** `ssh -t pi@cardputerzero.local nano ~/.config/SpinZero/config.yaml` (Ctrl+O saves, Ctrl+X quits).
 
-**Apply it:** SpinZero reads the file when it starts. Quit it (hold Esc, or Esc on Now Playing) and open it again from the launcher. If a value is wrong, SpinZero shows a CONFIG ERROR screen naming the field. Fix it and start again. To see what happened, read the log:
+**Apply it:** SpinZero reads the file when it starts. Quit it (hold Esc) and open it again from the launcher. If a value is wrong, SpinZero shows a CONFIG ERROR screen naming the field. Fix it and start again. To see what happened, read the log:
 
 ```sh
 ssh pi@cardputerzero.local 'tail -n 30 ~/.local/state/SpinZero/spinzero.log'

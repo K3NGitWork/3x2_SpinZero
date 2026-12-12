@@ -280,7 +280,7 @@ HELP_PAGES: dict[View, tuple[HelpRows, HelpRows]] = {
     "now": (
         (("4 / 6", "PREV/NEXT"), ("5", "PLAY/PAUSE"), ("7 / 8", "VOLUME"), ("Z / C", "SEEK ±{seek} S"),
          ("M", "MUTE"), ("S", "SHUFFLE"), ("R", "REPEAT")),
-        (("3/9 TAB", "SCREENS"), ("FN+QWE", "MEDIA"), ("CTRL+R", "LOG IN"), ("ESC", "QUIT"),
+        (("3/9 TAB", "SCREENS"), ("FN+QWE", "MEDIA"), ("CTRL+R", "LOG IN"), ("ESC", "HOLD TO QUIT"),
          ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),
     "library": (

@@ -360,3 +360,34 @@ def test_tracklist_numbers_header_and_pin():
     assert [mixed.track_number(t) for t in mixed.items[1:]] == [1, 2]  # place on the playlist, not on the album
     assert pinned_subtitle([]) == "Nothing pinned yet · P pins"
     assert pinned_subtitle([album.to_pin()]) == "1 of 9 · Afterglow"
+
+
+def test_a_hanging_list_is_asked_again_then_offers_a_retry(tmp_path, monkeypatch):
+    import spinzero.library as library
+
+    monkeypatch.setattr(library, "LOAD_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("spinzero.mock.MOCK_DELAY_S", 0)
+
+    class SlowMA(MockMA):
+        hang = 2  # calls that never answer (a disk spinning up)
+
+        async def children(self, *args):
+            if self.hang:
+                self.hang -= 1
+                await asyncio.sleep(10)
+            return await super().children(*args)
+
+    async def go():
+        s = AppState()
+        remote = SlowMA(s)
+        screen = LibraryScreen(s, remote, PinStore(tmp_path / "pins.json"))
+        screen._push(ListPage("Mix", "item", parent=LibItem("Mix", kind="media", media_type="playlist", uri="library://playlist/1")))  # noqa: SLF001
+        await asyncio.sleep(0.3)
+        page = screen.page
+        assert page.error == "NO ANSWER FROM MUSIC ASSISTANT" and not page.items  # asked twice, both hung
+        await screen.select()  # 5 on the error: try again
+        await asyncio.sleep(0.2)
+        return page
+
+    page = asyncio.run(go())
+    assert page.error is None and not page.loading
