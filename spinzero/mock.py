@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 
 from .library import FILTERS, LibItem, album_actions, all_tracks_row
 from .queue import QueueRow
-from .sound import SoundSettings
+from .sound import DSP_CHANGED, SoundSettings
 from .state import ART_PX, COVER_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -447,7 +447,9 @@ class MockMA:
         return self._sound.get(player_id, SoundSettings())
 
     async def sound_save(self, player_id: str, settings: SoundSettings) -> None:
+        await asyncio.sleep(MOCK_DELAY_S)
         self._sound[player_id] = settings
+        self._updated(f"{DSP_CHANGED}{player_id}")
 
     async def seek(self, player_id: str, position_ms: int) -> None:
         room = self._room(player_id)

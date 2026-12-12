@@ -113,3 +113,29 @@ def test_not_an_admin_locks_the_screen():
         assert s.sound.settings is None
 
     asyncio.run(run())
+
+
+def test_switching_back_during_a_save_keeps_the_edit(monkeypatch):
+    monkeypatch.setattr(sound, "SAVE_DELAY_S", 0.1)
+
+    async def run():
+        s, screen, remote = _screen("living")
+        screen.open()
+        await _settle()
+        screen.move(1)  # Bass
+        screen.change(1)
+        screen.move(-1)  # Speaker
+        screen.change(1)  # dining
+        await _settle(0.02)
+        screen.change(-1)  # back to living before the save landed
+        assert s.sound.settings.bass == 1
+        await _settle(0.3)
+        assert remote._sound["living"].bass == 1 and s.sound.settings.bass == 1
+
+    asyncio.run(run())
+
+
+def test_turning_dsp_on_keeps_inactive_filters_inactive():
+    config = DSPConfig(enabled=False, filters=[GainFilter(enabled=True, gain=-4.0)])
+    merged = merge_dsp(config, SoundSettings(bass=2))
+    assert merged.enabled and not merged.filters[0].enabled

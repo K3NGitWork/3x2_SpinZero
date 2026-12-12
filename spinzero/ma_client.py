@@ -33,7 +33,7 @@ from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normali
 from .library import FILTERS, PAGE, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
 from .queue import QueueRow
-from .sound import SoundSettings, merge_dsp, settings_from_dsp
+from .sound import DSP_CHANGED, SoundSettings, merge_dsp, settings_from_dsp
 from .state import AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -279,6 +279,7 @@ class MAService:
                 client.subscribe(self._on_change, (EventType.PLAYER_ADDED, EventType.PLAYER_UPDATED, EventType.PLAYER_REMOVED)),
                 client.subscribe(self._on_change, (EventType.QUEUE_ADDED, EventType.QUEUE_UPDATED, EventType.QUEUE_TIME_UPDATED)),
                 client.subscribe(self._on_queue_items, EventType.QUEUE_ITEMS_UPDATED),
+                client.subscribe(self._on_dsp, EventType.PLAYER_DSP_CONFIG_UPDATED),
             ]
             self._state.update(api_status="connected", api_error=None)
             self._sync_rooms()
@@ -321,6 +322,10 @@ class MAService:
 
     def _on_change(self, _event: Any) -> None:
         self._sync_rooms()
+
+    def _on_dsp(self, event: Any) -> None:
+        if self.on_update is not None:
+            self.on_update(f"{DSP_CHANGED}{getattr(event, 'object_id', '')}")
 
     def _on_queue_items(self, event: Any) -> None:
         if self.on_update is not None:
@@ -592,6 +597,7 @@ class MAService:
             raise NotImplementedError(str(exc)) from exc
 
     def _config(self) -> Any:
+        """The client's config API (player DSP settings live there)."""
         if self._client is None:
             raise ConnectionError("not connected to Music Assistant")
         return self._client.config

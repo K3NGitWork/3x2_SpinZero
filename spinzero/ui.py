@@ -77,6 +77,10 @@ SOUND_LABEL_W = 72  # Sound: the row name, then the slider
 SLIDER_X, SLIDER_W = ROW_X + 6 + SOUND_LABEL_W + 10, 121  # centred on 0; ticks at the quarters
 SLIDER_PX = 6  # per dB (bass, treble) or per balance step
 LOCK_BOX = (24, 44, 272, 62)  # Sound: the "needs an admin account" box (x, y, w, h)
+LOCK_TEXT_X = 43  # in the box, after the lock
+LOCK_FADE = 0.65  # how far the rows behind the box fade to the background
+TOGGLE_W, TOGGLE_H = 44, 14  # Sound: the ON|OFF switch
+SPEAKER_NAME_W = 120  # Sound: the speaker's name between ‹ and ›
 # loading placeholder bars: title and subtitle widths, by row
 PLACEHOLDER_TITLE_W, PLACEHOLDER_SUB_W = (150, 110, 170), (90, 70, 110)
 
@@ -638,7 +642,7 @@ class Renderer:
         elif s.view == "queue":
             key5 = self._queue(c, s, now)
         else:
-            key5 = self._sound(c, s)
+            key5 = self._sound(c, s, now)
         off = key5 is None
         icon, badge = key5 or ("reset" if s.view == "sound" else "play", None)  # greyed out
         self._key_bar(
@@ -1018,7 +1022,7 @@ class Renderer:
 
     # -- Sound ----------------------------------------------------------------
 
-    def _sound(self, c: Canvas, s: AppState) -> tuple[str, str | None] | None:
+    def _sound(self, c: Canvas, s: AppState, now: float) -> tuple[str, str | None] | None:
         """Bass, treble, balance, loudness (and the speaker of a group): one row each.
 
         Returns key 5's icon (reset), or None when nothing can change.
@@ -1041,6 +1045,9 @@ class Renderer:
             self._sound_row(c, s, row, settings, speakers, LIST_TOP + i * ROW_H, selected=index == selected and v.problem is None)
         if len(rows) > SOUND_ROWS:
             self._scroll_mark(c, LIST_TOP, LIST_H - 4, v.top / len(rows), SOUND_ROWS / len(rows))
+        if v.saving:  # subtle: three dots after the title while a save waits
+            self.animating = True
+            c.dots(LABEL_X + c.text_width(VIEW_TITLES["sound"], font("mono", 12), 1) + 6, 8, DIM, self._phase(now))
         if v.problem is not None:
             self._sound_locked(c, v.problem)
             return None
@@ -1059,7 +1066,7 @@ class Renderer:
             room = s.rooms.get(pid) if pid else None
             x = c.text(SLIDER_X, mid, "‹", mono, ORANGE, line_height=14) + 8
             c.icon("cast", 11, FG, x + 5.5, y + ROW_H / 2)
-            x = c.text(x + 19, mid, ellipsize(room.name if room else "?", sans, 120), sans, FG, line_height=14) + 8
+            x = c.text(x + 11 + 8, mid, ellipsize(room.name if room else "?", sans, SPEAKER_NAME_W), sans, FG, line_height=14) + 8
             c.text(x, mid, "›", mono, ORANGE, line_height=14)
             index = speakers.index(pid) + 1 if pid in speakers else 0
             c.text(right, mid, f"{index} OF {len(speakers)}", mono, DIM, line_height=14, anchor="r")
@@ -1077,7 +1084,7 @@ class Renderer:
 
     @staticmethod
     def _slider(c: Canvas, top: int, value: int, limit: int, color: Color, *, balance: bool) -> None:
-        """A 121 px bar centred on 0: quarter ticks, the 0 mark, a fill from 0 to the value and a ring knob."""
+        """A bar centred on 0: quarter ticks, the 0 mark, a fill from 0 to the value and a ring knob."""
         mono = font("mono", 12)
         x, centre = SLIDER_X, SLIDER_X + SLIDER_W // 2
         if balance:
@@ -1095,7 +1102,7 @@ class Renderer:
     def _toggle(c: Canvas, right: int, y: int, on: bool) -> None:
         """``ON|OFF``: the chosen half filled."""
         mono = font("mono", 12)
-        w, h = 44, 14
+        w, h = TOGGLE_W, TOGGLE_H
         x = right - w
         c.outline(x, y, w, h, ORANGE if on else DIMMER)
         half = w // 2
@@ -1107,18 +1114,18 @@ class Renderer:
         """The rows fade; a box says why nothing can change. Volume keeps working."""
         x, y, w, h = LOCK_BOX
         area = (ROW_X, LIST_TOP, ROW_X + ROW_W, LIST_TOP + LIST_H)
-        faded = Image.blend(c.image.crop(area), Image.new("RGB", (area[2] - area[0], area[3] - area[1]), BG), 0.65)
+        faded = Image.blend(c.image.crop(area), Image.new("RGB", (area[2] - area[0], area[3] - area[1]), BG), LOCK_FADE)
         c.image.paste(faded, area[:2])
         c.rect(x, y, w, h, BG)
         c.outline(x, y, w, h, DIMMER)
         mono = font("mono", 12)
         if problem == "locked":
-            c.icon("lock", 22, ORANGE, x + 22, y + h / 2)
+            c.icon("lock", 22, ORANGE, x + LOCK_TEXT_X / 2, y + h / 2)
             lines = (("NEEDS A MUSIC ASSISTANT", FG), ("ADMIN ACCOUNT", FG), ("VOLUME STILL WORKS", DIM))
         else:
             lines = (("THIS SPEAKER HAS NO", FG), ("SOUND SETTINGS", FG), ("VOLUME STILL WORKS", DIM))
         for i, (line, color) in enumerate(lines):
-            c.text(x + 43, y + 8 + 15 * i, line, mono, color, line_height=15, spacing=0.5)
+            c.text(x + LOCK_TEXT_X, y + 8 + 15 * i, line, mono, color, line_height=15, spacing=0.5)
 
     # -- Pairing -------------------------------------------------------------
 

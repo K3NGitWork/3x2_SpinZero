@@ -30,18 +30,22 @@ TONE_DB = 10  # bass and treble run from -TONE_DB to +TONE_DB, in 1 dB steps
 BALANCE_STEPS = 10  # balance runs from L10 to R10
 BALANCE_SCALE = 10  # Music Assistant's balance runs -100 to +100: one step is 10
 SAVE_DELAY_S = 0.6
-SOUND_ROWS = 4  # 28 px rows between the status bar and the key bar
+SOUND_ROWS = 4  # rows on screen at once
+DSP_CHANGED = "dsp:"  # prefix of the update a remote sends when a player's DSP chain changed (then its player id)
 # Loudness: a fixed lift (low shelf at 100 Hz, high shelf at 10 kHz), as (type, Hz, dB)
 LOUDNESS_BANDS = (("low_shelf", 100.0, 6.0), ("high_shelf", 10_000.0, 3.0))
 LOUDNESS_Q = 0.7
 
 Row = Literal["speaker", "bass", "treble", "balance", "loudness"]
+LIMITS: dict[str, int] = {"bass": TONE_DB, "treble": TONE_DB, "balance": BALANCE_STEPS}  # the sliders run -limit to +limit
 Problem = Literal["locked", "unsupported", "failed"]
 SETTING_ROWS: tuple[Row, ...] = ("bass", "treble", "balance", "loudness")
 
 
 @dataclass(frozen=True)
 class SoundSettings:
+    """SpinZero's part of one speaker's DSP chain."""
+
     bass: int = 0  # dB
     treble: int = 0  # dB
     balance: int = 0  # -BALANCE_STEPS (left) to +BALANCE_STEPS (right)
@@ -59,15 +63,20 @@ class SoundView:
     problem: Problem | None = None
     stale: bool = False
     generation: int = 0
-    saving: bool = False
-    pending: set[str] = field(default_factory=set)  # speakers with a save waiting
+    pending: dict[str, SoundSettings] = field(default_factory=dict)  # speakers with a save waiting, and what it saves
+
+    @property
+    def saving(self) -> bool:
+        return bool(self.pending)
 
 
 def format_db(value: int) -> str:
+    """``+3 dB``, ``-2 dB``, ``0 dB``."""
     return f"{value:+d} dB" if value else "0 dB"
 
 
 def format_balance(value: int) -> str:
+    """``C``, ``L3``, ``R10``."""
     return "C" if value == 0 else f"{'L' if value < 0 else 'R'}{abs(value)}"
 
 
@@ -89,33 +98,46 @@ def _value(v: Any) -> str:
     return str(getattr(v, "value", v))
 
 
+def _first(filters: list[Any], kind: str) -> Any:
+    """SpinZero's filter of a kind: the first one in the chain, on or off (reading and writing use the same one)."""
+    return next((f for f in filters if _type(f) == kind), None)
+
+
 def settings_from_dsp(config: Any) -> SoundSettings:
-    """SpinZero's settings in a player's DSP config (flat when DSP is off)."""
+    """SpinZero's settings in a player's DSP config (flat when DSP or the filter is off)."""
     if not getattr(config, "enabled", False):
         return SoundSettings()
-    filters = [f for f in config.filters if f.enabled]
-    tone = next((f for f in filters if _type(f) == "tone_control"), None)
-    balance = next((f for f in filters if _type(f) == "balance"), None)
+    tone = _first(config.filters, "tone_control")
+    balance = _first(config.filters, "balance")
+    tone = tone if tone is not None and tone.enabled else None
+    balance = balance if balance is not None and balance.enabled else None
     return SoundSettings(
         bass=round(tone.bass_level) if tone else 0,
         treble=round(tone.treble_level) if tone else 0,
         balance=round(balance.balance / BALANCE_SCALE) if balance else 0,
-        loudness=any(_is_loudness(f) for f in filters),
+        loudness=any(_is_loudness(f) and f.enabled for f in config.filters),
     )
 
 
 def merge_dsp(config: Any, settings: SoundSettings) -> Any:
-    """``config`` with SpinZero's filters set to ``settings``; every other filter kept as it was."""
+    """``config`` with SpinZero's filters set to ``settings``; every other filter keeps its effect.
+
+    When the chain was off, turning it on would also switch on filters that had
+    no effect until now, so those are switched off first.
+    """
     from music_assistant_models.dsp import BalanceFilter, ParametricEQBand, ParametricEQBandType, ParametricEQFilter, ToneControlFilter
 
     filters = list(config.filters)
-    tone = next((f for f in filters if _type(f) == "tone_control"), None)
+    if not config.enabled and settings != SoundSettings():
+        for f in filters:
+            f.enabled = False
+    tone = _first(filters, "tone_control")
     if tone is None and (settings.bass or settings.treble):
         tone = ToneControlFilter(enabled=True)
         filters.append(tone)
     if tone is not None:
         tone.enabled, tone.bass_level, tone.treble_level = True, float(settings.bass), float(settings.treble)
-    balance = next((f for f in filters if _type(f) == "balance"), None)
+    balance = _first(filters, "balance")
     if balance is None and settings.balance:
         balance = BalanceFilter(enabled=True)
         filters.append(balance)
@@ -173,15 +195,23 @@ class SoundScreen:
     # -- loading -----------------------------------------------------------
 
     def open(self) -> None:
+        """The screen comes into view: read the settings again (they may have changed in the web UI)."""
         self.v.stale = True
         self.sync()
 
-    def sync(self, _changed: str | None = None) -> None:
-        """Load what the screen needs. Called after keys and on every Music Assistant update."""
+    def sync(self, changed: str | None = None) -> None:
+        """Load what the screen needs. Called after keys and on every Music Assistant update.
+
+        ``changed``: ``dsp:<player id>`` when that player's DSP chain changed.
+        """
         s, v = self._state, self.v
+        if changed is not None and changed == f"{DSP_CHANGED}{v.player_id}":
+            v.stale = True
         if s.view != "sound":
             return
-        speakers = self.speakers()
+        speakers, rows = speaker_rows(s)
+        if v.selected >= len(rows) or v.top > v.selected:  # the Speaker row came or went
+            v.selected = v.top = 0
         if not speakers:
             if v.player_id is not None:
                 v.player_id, v.settings, v.problem = None, None, None
@@ -194,15 +224,22 @@ class SoundScreen:
             self._load()
 
     def _load(self) -> None:
+        """Read the speaker's settings; while a save for it waits, what it will save is what the speaker has."""
         v = self.v
-        v.stale, v.settings, v.problem = False, None, None
+        v.stale, v.problem = False, None
         v.generation += 1
+        if v.player_id in v.pending:
+            v.settings = v.pending[v.player_id]
+            self._state.touch()
+            return
+        v.settings = None
         self._state.touch()
         task = asyncio.get_running_loop().create_task(self._fetch(v.player_id, v.generation))
         self._loads.add(task)
         task.add_done_callback(self._loads.discard)
 
     async def _fetch(self, player_id: str | None, gen: int) -> None:
+        """The settings, or why there are none (locked, unsupported, failed)."""
         v = self.v
         problem: Problem | None = None
         settings = None
@@ -247,15 +284,11 @@ class SoundScreen:
         if v.settings is None or v.problem is not None:
             return
         cur = v.settings
-        if row == "bass":
-            new = replace(cur, bass=max(-TONE_DB, min(TONE_DB, cur.bass + step)))
-        elif row == "treble":
-            new = replace(cur, treble=max(-TONE_DB, min(TONE_DB, cur.treble + step)))
-        elif row == "balance":
-            new = replace(cur, balance=max(-BALANCE_STEPS, min(BALANCE_STEPS, cur.balance + step)))
+        if row == "loudness":
+            self._set(replace(cur, loudness=step > 0))
         else:
-            new = replace(cur, loudness=step > 0)
-        self._set(new)
+            limit = LIMITS[row]
+            self._set(replace(cur, **{row: max(-limit, min(limit, getattr(cur, row) + step))}))
 
     def reset(self) -> None:
         """5 / 0: the selected row back to flat (0 dB, centre, loudness off)."""
@@ -274,6 +307,7 @@ class SoundScreen:
     # -- saving ------------------------------------------------------------------
 
     def _set(self, settings: SoundSettings) -> None:
+        """Show the new settings at once; save them SAVE_DELAY_S after the last change."""
         v = self.v
         if settings == v.settings or v.player_id is None:
             return
@@ -282,27 +316,31 @@ class SoundScreen:
         old = self._tasks.get(pid)
         if old is not None:
             old.cancel()
-        v.pending.add(pid)
-        v.saving = True
+        v.pending[pid] = settings
         self._tasks[pid] = asyncio.get_running_loop().create_task(self._save(pid, settings))
         self._state.touch()
 
     async def _save(self, player_id: str, settings: SoundSettings) -> None:
+        """One debounced save; a refusal locks the screen (or is toasted for a speaker no longer shown)."""
         await asyncio.sleep(SAVE_DELAY_S)
         v, s = self.v, self._state
+        shown = v.player_id == player_id
         try:
             await self._remote.sound_save(player_id, settings)
         except PermissionError:
-            if v.player_id == player_id:
+            logger.warning("Saving the sound settings for %s needs an admin account", player_id)
+            if shown:
                 v.problem = "locked"
+            else:
+                s.show_toast("Sound settings need an admin account", problem=True)
         except Exception as exc:  # noqa: BLE001 - a failed save is toasted, the screen reloads
             logger.warning("Saving the sound settings failed: %s", exc)
             s.show_toast("Sound settings not saved", problem=True)
-            v.stale = True
+            if shown:
+                v.stale = True
         finally:
             if self._tasks.get(player_id) is asyncio.current_task():
                 del self._tasks[player_id]
-                v.pending.discard(player_id)
-                v.saving = bool(v.pending)
+                v.pending.pop(player_id, None)
             s.touch()
         self.sync()
