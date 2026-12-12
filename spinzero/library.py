@@ -66,6 +66,25 @@ LIBRARY_CATEGORIES: tuple[tuple[str, str], ...] = (
     ("Audiobooks", "audiobook"),
 )
 
+# the short tag a media row ends with, by Music Assistant provider domain; other domains get their first letters
+PROVIDER_TAGS = {
+    "filesystem_local": "LOCAL", "filesystem_smb": "LOCAL", "filesystem_nfs": "LOCAL",
+    "plex": "PLEX", "spotify": "SPOT", "spotify_connect": "SPOT", "tidal": "TIDAL", "qobuz": "QOBZ",
+    "deezer": "DEEZ", "ytmusic": "YT", "apple_music": "APPL", "jellyfin": "JELLY", "opensubsonic": "SUBS",
+    "subsonic": "SUBS", "soundcloud": "SC", "radiobrowser": "RADIO", "tunein": "TUNE", "audiobookshelf": "ABS",
+    "podcastfeed": "FEED", "itunes_podcasts": "POD", "bandcamp": "BAND", "builtin": "URL",
+}
+PROVIDER_TAG_CHARS = 5
+# when one item plays from several providers, the tag names the first of these it has
+PROVIDER_ORDER = ("filesystem_local", "filesystem_smb", "filesystem_nfs", "plex", "jellyfin", "opensubsonic", "subsonic")
+
+
+def provider_tag(domain: str) -> str:
+    """The short tag for a provider domain ("" for none)."""
+    if not domain or domain == "library":
+        return ""
+    return PROVIDER_TAGS.get(domain) or domain.split("_")[0][:PROVIDER_TAG_CHARS].upper()
+
 
 @dataclass
 class LibItem:
@@ -84,6 +103,7 @@ class LibItem:
     payload: Any = None  # the Music Assistant item, for follow-up calls
     duration_s: int = 0  # tracks: shown on album and playlist pages
     number: int = 0  # tracks: position on the album
+    provider: str = ""  # media: the Music Assistant provider domain it plays from (filesystem_local, spotify…)
 
     @property
     def plays(self) -> bool:
@@ -226,7 +246,8 @@ def all_tracks_row(artist: LibItem) -> LibItem:
 
 def detail_header(parent: LibItem) -> LibItem:
     """The small header of an album or playlist: cover, title, artist (track count added when drawn)."""
-    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, parent.uri, image_url=parent.image_url, icon=parent.icon or parent.media_type)
+    return LibItem(parent.title, parent.subtitle, "header", parent.media_type, parent.uri, image_url=parent.image_url, icon=parent.icon or parent.media_type,
+                   provider=parent.provider)
 
 
 def with_headings(items: list[LibItem]) -> list[LibItem]:

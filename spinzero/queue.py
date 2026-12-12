@@ -46,6 +46,7 @@ class QueueRow:
     subtitle: str = ""
     duration_s: int = 0
     uri: str = ""
+    provider: str = ""  # the Music Assistant provider domain it plays from
 
 
 @dataclass

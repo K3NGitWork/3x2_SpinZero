@@ -16,6 +16,8 @@ The keys under the screen match the icons drawn above them.
 
 Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms.
 
+A small tag at the end of a library row, a queue row and the artist line on Now Playing says where the music comes from: LOCAL for your own files, or the service (PLEX, SPOT, TIDAL, QOBZ, YT and so on). When a track is in several places, local files and media servers win; in the queue it is the stream Music Assistant picked.
+
 | Key | Rooms |
 | --- | --- |
 | 4 / 6 | select up / down |

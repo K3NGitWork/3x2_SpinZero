@@ -137,12 +137,13 @@ def mock_rooms() -> dict[str, Room]:
     now = time.monotonic()
     title, artist, _album, duration, _colors = TRACKS[1]
     rooms = [
-        Room(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS)),
+        Room(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS), provider="filesystem_local"),
         Room("kitchen", "Kitchen", playback="playing", volume=35, queue_id="kitchen", title=title, artist=artist,
              image_url="mock://1", duration_ms=duration, elapsed_ms=95_000, elapsed_at=now, shuffle=True,
-             queue_index=KITCHEN_CURRENT, queue_size=KITCHEN_QUEUE_LEN),
+             queue_index=KITCHEN_CURRENT, queue_size=KITCHEN_QUEUE_LEN, provider="plex"),
         Room("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
-             title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now),
+             title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now,
+             provider="spotify"),
         Room("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
         Room("bedroom", "Bedroom", volume=20, powered=False),
         Room("office", "Office", available=False),
@@ -165,13 +166,13 @@ KITCHEN_CURRENT = 11
 def mock_queue(player_id: str) -> list[QueueRow]:
     """A mock room's queue: the kitchen's long one, or this device's three tracks."""
     if player_id == MOCK_SELF_ID:
-        return [QueueRow(f"self-{i}", t[0], t[1], t[3] // 1000, f"mock://track/{t[0]}") for i, t in enumerate(TRACKS)]
+        return [QueueRow(f"self-{i}", t[0], t[1], t[3] // 1000, f"mock://track/{t[0]}", "filesystem_local") for i, t in enumerate(TRACKS)]
     if player_id != "kitchen":
         return []
     rows = []
     for i in range(KITCHEN_QUEUE_LEN):  # QUEUE_TITLES[1] lands on the current track
         title, artist, seconds = QUEUE_TITLES[(i - KITCHEN_CURRENT + 1) % len(QUEUE_TITLES)]
-        rows.append(QueueRow(f"k{i}", title, artist, seconds, f"mock://track/{title}"))
+        rows.append(QueueRow(f"k{i}", title, artist, seconds, f"mock://track/{title}", MOCK_PROVIDERS[(i - KITCHEN_CURRENT) % 2 + 1]))
     return rows
 
 
@@ -189,21 +190,28 @@ ALBUMS = (
 )
 
 
+MOCK_PROVIDERS = ("filesystem_local", "plex", "spotify")  # by cover: where each mock album plays from
+
+
 def mock_library() -> dict[str, list[LibItem]]:
     """A small library: four albums, their tracks, three artists, two playlists, two radio stations."""
     lib: dict[str, list[LibItem]] = {"album": [], "track": [], "artist": [], "playlist": [], "radio": []}
     for album, artist, cover, tracks in ALBUMS:
         uri = f"mock://album/{album}"
-        lib["album"].append(LibItem(album, f"{artist} · 2024", "media", "album", uri, image_url=f"mock://{cover}", icon="album"))
+        provider = MOCK_PROVIDERS[cover]
+        lib["album"].append(LibItem(album, f"{artist} · 2024", "media", "album", uri, image_url=f"mock://{cover}", icon="album",
+                                    provider=provider))
         for n, title in enumerate(tracks, 1):
             lib["track"].append(LibItem(title, f"{artist} · {album}", "media", "track", f"mock://track/{title}", image_url=f"mock://{cover}",
-                                        icon="track", duration_s=180 + 37 * n, number=n))
+                                        icon="track", duration_s=180 + 37 * n, number=n, provider=provider))
     for artist in sorted({a[1] for a in ALBUMS}):
         lib["artist"].append(LibItem(artist, "Artist", "media", "artist", f"mock://artist/{artist}", icon="artist"))
-    lib["playlist"] += [LibItem("Sunday Morning", "Playlist", "media", "playlist", "mock://playlist/sunday", icon="playlist"),
-                        LibItem("Night Drive", "Playlist", "media", "playlist", "mock://playlist/night", icon="playlist")]
-    lib["radio"] += [LibItem("Radio Harbour FM", "Radio", "media", "radio", "mock://radio/harbour", icon="radio"),
-                     LibItem("Deep Focus", "Radio", "media", "radio", "mock://radio/focus", icon="radio")]
+    lib["playlist"] += [LibItem("Sunday Morning", "Playlist", "media", "playlist", "mock://playlist/sunday", icon="playlist",
+                                provider="spotify"),
+                        LibItem("Night Drive", "Playlist", "media", "playlist", "mock://playlist/night", icon="playlist",
+                                provider="filesystem_local")]
+    lib["radio"] += [LibItem("Radio Harbour FM", "Radio", "media", "radio", "mock://radio/harbour", icon="radio", provider="radiobrowser"),
+                     LibItem("Deep Focus", "Radio", "media", "radio", "mock://radio/focus", icon="radio", provider="tunein")]
     return lib
 
 

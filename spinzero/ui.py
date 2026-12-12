@@ -28,6 +28,7 @@ from .library import (
     is_pinned,
     list_height,
     pinned_subtitle,
+    provider_tag,
     root_page,
 )
 from .queue import QueueList, QueueRow
@@ -468,6 +469,7 @@ class Renderer:
         self._title(c, np.title or "", sans14, now)
         sans12 = font("sans", 12)
         artist_w = TITLE_W - (11 + 6 + 11 + 6)
+        artist_w -= self._provider_tag(c, TITLE_X + artist_w, 47, np.provider)
         c.text(TITLE_X, 40, ellipsize(np.artist or "", sans12, artist_w), sans12, DIM, line_height=15)
         c.icon("shuffle", 11, FG if np.shuffle else REPEAT_OFF, 312 - 11 - 6 - 5.5, 47.5)
         c.icon("repeat", 11, FG if np.repeat != "off" else REPEAT_OFF, 312 - 5.5, 47.5)
@@ -893,6 +895,18 @@ class Renderer:
             c.text(x + kw + 5, y - 1, desc, mono, DIM, line_height=15, spacing=1)
             x += kw + 5 + dw + 14
 
+    @staticmethod
+    def _provider_tag(c: Canvas, right: int, cy: int, provider: str) -> int:
+        """A small outlined tag (LOCAL, PLEX, SPOT…) ending at ``right``; the width it took, gap included (0 for none)."""
+        tag = provider_tag(provider)
+        if not tag:
+            return 0
+        tiny = font("mono", 9)
+        w = c.text_width(tag, tiny) + 6
+        c.outline(right - w, cy - 6, w, 12, DIMMER)
+        c.text(right - w + 3, cy - 6, tag, tiny, DIM, line_height=12)
+        return w + 6
+
     def _library_item(self, c: Canvas, s: AppState, page: ListPage, item: LibItem, y: int, *, selected: bool, now: float) -> None:
         mono, sans = font("mono", 12), font("sans", 12)
         if item.kind == "heading":  # TRACKS ............ 7
@@ -931,6 +945,9 @@ class Renderer:
         elif item.uri and is_pinned(s.pins, item):
             c.icon("pin", 11, ORANGE, right - 5.5, y + ROW_H / 2)
             right -= 19
+        # where it plays from; an album's tracks all share the header's tag
+        if item.kind in ("media", "header") and not (numbered and page.parent is not None and page.parent.media_type == "album"):
+            right -= self._provider_tag(c, right, y + ROW_H // 2, item.provider)
         text_x = ROW_TEXT_X
         title_font = font("sans_bold", 12) if header else sans
         title_col = ORANGE if selected and item.kind == "action" and item.action != "search" else FG
@@ -1050,6 +1067,7 @@ class Renderer:
             duration = format_time(row.duration_s * 1000)
             c.text(right, y + 7, duration, mono, end_col, line_height=14, anchor="r")
             right -= c.text_width(duration, mono) + 8
+        right -= self._provider_tag(c, right, y + ROW_H // 2, row.provider)
         text_x = cell_x + CELL_PX + 8
         width = right - text_x
         title_y = y + (1 if row.subtitle else 7)

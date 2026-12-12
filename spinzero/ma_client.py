@@ -30,7 +30,7 @@ import aiohttp
 from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
-from .library import FILTERS, PAGE, LibItem, album_actions, all_tracks_row
+from .library import FILTERS, PAGE, PROVIDER_ORDER, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings, merge_dsp, settings_from_dsp
@@ -730,6 +730,11 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
     current = getattr(queue, "current_item", None) if queue is not None else None
     title = getattr(media, "title", None) or (getattr(current, "name", None) if current is not None else None)
     repeat = _enum(getattr(queue, "repeat_mode", "off")) if queue is not None else "off"
+    if current is not None:
+        provider = queue_item_provider(current)
+    else:  # another source (AirPlay, Spotify Connect…): the scheme of what plays, spotify://track/…
+        uri = str(getattr(media, "uri", "") or "")
+        provider = uri.split("://")[0] if "://" in uri and not uri.startswith(("http", "library")) else ""
     return Room(
         player_id=player.player_id,
         name=str(player.name),
@@ -759,6 +764,7 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
         elapsed_at=time.monotonic(),
         shuffle=bool(getattr(queue, "shuffle_enabled", False)) if queue is not None else False,
         repeat=repeat if repeat in ("off", "one", "all") else "off",  # type: ignore[arg-type]
+        provider=provider,
     )
 
 
@@ -790,7 +796,29 @@ def queue_row_from_ma(item: Any) -> QueueRow:
         subtitle = SUBTITLES.get(_enum(getattr(media, "media_type", "")), "")
     duration = getattr(item, "duration", None) or getattr(media, "duration", None)
     uri = str(getattr(media, "uri", "") or "") if media is not None else ""
-    return QueueRow(str(item.queue_item_id), title, subtitle, int(duration) if isinstance(duration, int | float) else 0, uri)
+    return QueueRow(str(item.queue_item_id), title, subtitle, int(duration) if isinstance(duration, int | float) else 0, uri,
+                    queue_item_provider(item))
+
+
+def queue_item_provider(item: Any) -> str:
+    """Where a queue item plays from: the stream MA picked once it has, else the track's own providers."""
+    stream = getattr(item, "streamdetails", None)
+    provider = str(getattr(stream, "provider", "") or "").split("--")[0] if stream is not None else ""
+    if provider and provider != "library":
+        return provider
+    media = getattr(item, "media_item", None)
+    return provider_of(media) if media is not None else ""
+
+
+def provider_of(item: Any) -> str:
+    """The provider domain an item plays from: an available mapping, local and media servers first."""
+    domains = [str(getattr(m, "provider_domain", "") or "") for m in getattr(item, "provider_mappings", None) or []
+               if getattr(m, "available", True)]
+    domains = [d for d in domains if d and d != "library"]
+    if domains:
+        return min(domains, key=lambda d: (PROVIDER_ORDER.index(d) if d in PROVIDER_ORDER else len(PROVIDER_ORDER), d))
+    provider = str(getattr(item, "provider", "") or "").split("--")[0]  # an instance id: spotify--x7Fq
+    return "" if provider == "library" else provider
 
 
 def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:
@@ -817,4 +845,5 @@ def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:
         name, subtitle, "media", media_type, uri, image_url=image_url, icon=media_type or "track", payload=item,
         duration_s=int(duration) if isinstance(duration, int | float) else 0,
         number=int(number) if isinstance(number, int) else 0,
+        provider=provider_of(item),
     )
