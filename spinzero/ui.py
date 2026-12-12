@@ -32,6 +32,7 @@ from .library import (
 from .queue import QueueList, QueueRow
 from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, RING, SELECTED, WARM, Canvas, Color, ellipsize, font
 from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
+from .sound import BALANCE_STEPS, SOUND_ROWS, TONE_DB, SoundSettings, format_balance, format_db, speaker_rows
 from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, Room, format_time, view_step
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,10 @@ MOVING_BG = (0x22, 0x22, 0x22)  # a picked-up Queue track
 QUEUE_EMPTY_TOP, QUEUE_EMPTY_KEYS_GAP = 46, 38  # the empty Queue: icon centre, second line to the key caps
 LEVEL_BARS = (8, 13, 5)  # heights of the orange bars in the current track's cell
 HEAD_ICON_GAP = 6  # between the shuffle and repeat icons
+SOUND_LABEL_W = 72  # Sound: the row name, then the slider
+SLIDER_X, SLIDER_W = ROW_X + 6 + SOUND_LABEL_W + 10, 121  # centred on 0; ticks at the quarters
+SLIDER_PX = 6  # per dB (bass, treble) or per balance step
+LOCK_BOX = (24, 44, 272, 62)  # Sound: the "needs an admin account" box (x, y, w, h)
 # loading placeholder bars: title and subtitle widths, by row
 PLACEHOLDER_TITLE_W, PLACEHOLDER_SUB_W = (150, 110, 170), (90, 70, 110)
 
@@ -633,9 +638,9 @@ class Renderer:
         elif s.view == "queue":
             key5 = self._queue(c, s, now)
         else:
-            c.text(160, 54, "COMING SOON", mono, DIM, line_height=15, spacing=1, anchor="m")
+            key5 = self._sound(c, s)
         off = key5 is None
-        icon, badge = key5 or ("play", None)
+        icon, badge = key5 or ("reset" if s.view == "sound" else "play", None)  # greyed out
         self._key_bar(
             c,
             [
@@ -1010,6 +1015,110 @@ class Renderer:
             c.text(text_x, title_y, ellipsize(row.title, sans, width), sans, title_col, line_height=15)
         if row.subtitle:
             c.text(text_x, y + 14, ellipsize(row.subtitle, sans, width), sans, sub_col, line_height=13)
+
+    # -- Sound ----------------------------------------------------------------
+
+    def _sound(self, c: Canvas, s: AppState) -> tuple[str, str | None] | None:
+        """Bass, treble, balance, loudness (and the speaker of a group): one row each.
+
+        Returns key 5's icon (reset), or None when nothing can change.
+        """
+        v = s.sound
+        speakers, rows = speaker_rows(s)
+        if v.player_id is None:
+            self._list_message(c, None, DIMMER, f"{s.player_name.upper()} IS NOT IN MUSIC ASSISTANT YET", "", [])
+            return None
+        if v.problem == "failed":
+            self._list_message(c, "cloud", RED, "COULD NOT LOAD SOUND SETTINGS", "CHECK MUSIC ASSISTANT", [("ESC", "BACK")])
+            return None
+        if v.settings is None and v.problem is None:
+            self._placeholder_rows(c, LIST_TOP, LIST_H)
+            return None
+        settings = v.settings or SoundSettings()
+        selected = min(v.selected, len(rows) - 1)
+        for i, row in enumerate(rows[v.top : v.top + SOUND_ROWS]):
+            index = v.top + i
+            self._sound_row(c, s, row, settings, speakers, LIST_TOP + i * ROW_H, selected=index == selected and v.problem is None)
+        if len(rows) > SOUND_ROWS:
+            self._scroll_mark(c, LIST_TOP, LIST_H - 4, v.top / len(rows), SOUND_ROWS / len(rows))
+        if v.problem is not None:
+            self._sound_locked(c, v.problem)
+            return None
+        return ("reset", None)
+
+    def _sound_row(self, c: Canvas, s: AppState, row: str, settings: SoundSettings, speakers: list[str], y: int, *, selected: bool) -> None:
+        mono, sans = font("mono", 12), font("sans", 12)
+        if row == "speaker":
+            c.rect(ROW_X, y, ROW_W, ROW_H, HEADER_BG)
+        if selected:
+            self._brackets(c, ROW_X, y, ROW_W, ROW_H)
+        mid, right = y + 7, ROW_X + ROW_W - 6
+        c.text(ROW_X + 6, mid, row.upper(), mono, FG if selected else DIM, line_height=14, spacing=1)
+        if row == "speaker":
+            pid = s.sound.player_id
+            room = s.rooms.get(pid) if pid else None
+            x = c.text(SLIDER_X, mid, "‹", mono, ORANGE, line_height=14) + 8
+            c.icon("cast", 11, FG, x + 5.5, y + ROW_H / 2)
+            x = c.text(x + 19, mid, ellipsize(room.name if room else "?", sans, 120), sans, FG, line_height=14) + 8
+            c.text(x, mid, "›", mono, ORANGE, line_height=14)
+            index = speakers.index(pid) + 1 if pid in speakers else 0
+            c.text(right, mid, f"{index} OF {len(speakers)}", mono, DIM, line_height=14, anchor="r")
+            return
+        if row == "loudness":
+            c.text(SLIDER_X, mid, "LOW-VOL LIFT", mono, DIMMER, line_height=14)
+            self._toggle(c, right, mid, settings.loudness)
+            return
+        value = getattr(settings, row)
+        self._slider(c, y + 9, value, TONE_DB if row != "balance" else BALANCE_STEPS, ORANGE if selected else FG, balance=row == "balance")
+        text = format_balance(value) if row == "balance" else format_db(value)
+        if selected:
+            text = f"‹ {text} ›"
+        c.text(right, mid, text, mono, ORANGE if selected else FG, line_height=14, anchor="r")
+
+    @staticmethod
+    def _slider(c: Canvas, top: int, value: int, limit: int, color: Color, *, balance: bool) -> None:
+        """A 121 px bar centred on 0: quarter ticks, the 0 mark, a fill from 0 to the value and a ring knob."""
+        mono = font("mono", 12)
+        x, centre = SLIDER_X, SLIDER_X + SLIDER_W // 2
+        if balance:
+            c.text(x - 12, top - 2, "L", mono, DIMMER, line_height=12)
+            c.text(x + SLIDER_W + 3, top - 2, "R", mono, DIMMER, line_height=12)
+        for tick in (0, SLIDER_W // 4, 3 * SLIDER_W // 4, SLIDER_W - 1):
+            c.rect(x + tick, top + 4, 1, 3, GRID)
+        c.rect(x, top + 4, SLIDER_W, 1, GRID)
+        c.rect(centre, top, 1, 10, DIM)
+        end = centre + max(-limit, min(limit, value)) * SLIDER_PX
+        c.rect(min(centre, end), top + 3, abs(end - centre) + 1, 3, color)
+        c.ring(end - 3, top + 1, 7, color, width=2, fill=BG)
+
+    @staticmethod
+    def _toggle(c: Canvas, right: int, y: int, on: bool) -> None:
+        """``ON|OFF``: the chosen half filled."""
+        mono = font("mono", 12)
+        w, h = 44, 14
+        x = right - w
+        c.outline(x, y, w, h, ORANGE if on else DIMMER)
+        half = w // 2
+        c.rect(x + (0 if on else half), y, half, h, ORANGE if on else DIMMER)
+        c.text(x + half / 2, y - 1, "ON", mono, BG if on else DIMMER, line_height=15, anchor="m")
+        c.text(x + half + half / 2, y - 1, "OFF", mono, DIMMER if on else BG, line_height=15, anchor="m")
+
+    def _sound_locked(self, c: Canvas, problem: str) -> None:
+        """The rows fade; a box says why nothing can change. Volume keeps working."""
+        x, y, w, h = LOCK_BOX
+        area = (ROW_X, LIST_TOP, ROW_X + ROW_W, LIST_TOP + LIST_H)
+        faded = Image.blend(c.image.crop(area), Image.new("RGB", (area[2] - area[0], area[3] - area[1]), BG), 0.65)
+        c.image.paste(faded, area[:2])
+        c.rect(x, y, w, h, BG)
+        c.outline(x, y, w, h, DIMMER)
+        mono = font("mono", 12)
+        if problem == "locked":
+            c.icon("lock", 22, ORANGE, x + 22, y + h / 2)
+            lines = (("NEEDS A MUSIC ASSISTANT", FG), ("ADMIN ACCOUNT", FG), ("VOLUME STILL WORKS", DIM))
+        else:
+            lines = (("THIS SPEAKER HAS NO", FG), ("SOUND SETTINGS", FG), ("VOLUME STILL WORKS", DIM))
+        for i, (line, color) in enumerate(lines):
+            c.text(x + 43, y + 8 + 15 * i, line, mono, color, line_height=15, spacing=0.5)
 
     # -- Pairing -------------------------------------------------------------
 

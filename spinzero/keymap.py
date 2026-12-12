@@ -50,7 +50,6 @@ class Action(Enum):
     PAGE_UP = "page_up"
     PAGE_DOWN = "page_down"
     SELECT = "select"  # 5 / Enter on a list
-    SELECT_HOLD = "select_hold"  # hold 5 on a list
     # Rooms
     MAKE_ACTIVE = "make_active"
     MOVE_HERE = "move_here"
@@ -71,6 +70,11 @@ class Action(Enum):
     PICK_UP = "pick_up"
     REMOVE = "remove"
     UNDO = "undo"
+    # Sound
+    VALUE_DOWN = "value_down"
+    VALUE_UP = "value_up"
+    RESET = "reset"
+    LOUDNESS = "loudness"
 
 
 GO_VIEW: dict[Action, str] = {
@@ -181,12 +185,24 @@ QUEUE: dict[str, Action] = {
     "KEY_U": Action.UNDO,
 }
 
+# Sound: Left / Right change the selected row, 5 and 0 reset it, Enter switches loudness.
+SOUND: dict[str, Action] = {
+    **LIST,
+    "KEY_5": Action.RESET,
+    "KEY_0": Action.RESET,
+    "KEY_ENTER": Action.LOUDNESS,
+    "KEY_LEFT": Action.VALUE_DOWN,
+    "KEY_Z": Action.VALUE_DOWN,
+    "KEY_RIGHT": Action.VALUE_UP,
+    "KEY_C": Action.VALUE_UP,
+}
+
 SCREENS: dict[str, dict[str, Action]] = {
     "now": NOW_PLAYING,
     "rooms": ROOMS,
     "library": LIBRARY,
     "queue": QUEUE,
-    "sound": LIST,
+    "sound": SOUND,
 }
 
 # Screens where holding 5 does something (the key bar shows an orange badge on 5).
@@ -204,6 +220,8 @@ REPEATABLE = {
     Action.PAGE_DOWN,
     Action.ROW_VOL_UP,
     Action.ROW_VOL_DOWN,
+    Action.VALUE_DOWN,
+    Action.VALUE_UP,
 }
 
 

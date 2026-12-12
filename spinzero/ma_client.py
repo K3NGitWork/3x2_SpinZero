@@ -3,7 +3,7 @@
 Sendspin makes SpinZero a speaker; this connection makes it a remote: it keeps
 ``AppState.rooms`` in step with every Music Assistant player and sends
 transport and volume commands to rooms other than this one, and serves the
-Library and Queue screens (sound settings build on it later). It runs beside the Sendspin
+Library, Queue and Sound screens. It runs beside the Sendspin
 client in the same event loop. Playback on this device never depends on it:
 when the API is down, Sendspin keeps playing.
 
@@ -33,6 +33,7 @@ from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normali
 from .library import FILTERS, PAGE, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
 from .queue import QueueRow
+from .sound import SoundSettings, merge_dsp, settings_from_dsp
 from .state import AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -576,6 +577,34 @@ class MAService:
 
         target = self._queue_id(player_id)
         return await self._call("player_queues.play_media", target, item.uri, QueueOption(option), shuffle=shuffle)
+
+    # -- sound ---------------------------------------------------------------
+
+    async def _dsp(self, coro: Any) -> Any:
+        """Run a DSP call; refusals become PermissionError (not an admin) or NotImplementedError (not supported)."""
+        from music_assistant_models.errors import ActionUnavailable, InsufficientPermissions, UnsupportedFeaturedException
+
+        try:
+            return await coro
+        except InsufficientPermissions as exc:
+            raise PermissionError(str(exc)) from exc
+        except (ActionUnavailable, UnsupportedFeaturedException) as exc:
+            raise NotImplementedError(str(exc)) from exc
+
+    def _config(self) -> Any:
+        if self._client is None:
+            raise ConnectionError("not connected to Music Assistant")
+        return self._client.config
+
+    async def sound_get(self, player_id: str) -> SoundSettings:
+        """SpinZero's sound settings in the player's DSP chain."""
+        return settings_from_dsp(await self._dsp(self._config().get_player_dsp_config(player_id)))
+
+    async def sound_save(self, player_id: str, settings: SoundSettings) -> None:
+        """Write the settings into the player's DSP chain, keeping every filter SpinZero does not own."""
+        config = self._config()
+        current = await self._dsp(config.get_player_dsp_config(player_id))
+        await self._dsp(config.save_player_dsp_config(player_id, merge_dsp(current, settings)))
 
     # -- queue ---------------------------------------------------------------
 

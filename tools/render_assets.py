@@ -74,6 +74,8 @@ ICONS: dict[str, str] = {
     "played": '<path d="M5 12l5 5 9-10"/>',  # a played track
     "move": '<path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/>',  # pick up / a track being moved
     "queue_empty": '<path d="M3 6h13M3 12h13M3 18h8"/><path d="M17 15l4 3-4 3z"/>',
+    "reset": '<path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 3v5h5"/>',  # Sound: a row back to flat
+    "lock": '<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 }
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
@@ -85,6 +87,8 @@ SIZES: list[tuple[str, int, float]] = [
     *[(n, 9, 3.6) for n in ("queue", "arrow_right", "move")],  # the badge on key 5: what holding it does
     *[(n, 12, 2.0) for n in ("lines", "played")],  # the Queue's row cells
     ("move", 14, 2.4),
+    ("reset", 12, 3.0),  # key 5 on Sound
+    ("lock", 22, 1.8),  # Sound needs an admin account
     # icons in the boxed 24 px cell at the start of a list row
     *[(n, 14, 1.8) for n in ("search", "pin", "clock", "star", "disc", "cloud", "folder", "artist", "album", "track",
                               "playlist", "radio", "podcast", "audiobook", "play", "shuffle", "speaker", "cast", "group")],

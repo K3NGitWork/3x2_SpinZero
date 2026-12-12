@@ -26,6 +26,7 @@ from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
 from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
 from .queue import QueueScreen
+from .sound import SoundScreen, SoundSettings
 from .rooms import VISIBLE_ROWS, RoomsScreen
 from .state import AppState, view_step
 from .ui import UI, Renderer
@@ -99,11 +100,12 @@ class App:
         self.renderer = Renderer(seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
         self.sendspin: Any = None  # Sendspin: this device as a speaker
-        self.remote: Any = None  # Music Assistant API: login, rooms, library, queue (later sound)
+        self.remote: Any = None  # Music Assistant API: login, rooms, library, queue, sound
         self.room: Any = None  # routes transport and volume to the active room
         self.rooms: Any = None  # the Rooms screen's actions
         self.library: Any = None  # the Library screen's actions
         self.queue: Any = None  # the Queue screen's actions
+        self.sound: Any = None  # the Sound screen's actions
         self._hold: tuple[str, asyncio.TimerHandle] | None = None  # key 5 is down: (screen, hold timer)
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
@@ -134,7 +136,7 @@ class App:
             self.room = ActiveRoom(self.state, self.sendspin, self.remote)
             self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
             self.library = LibraryScreen(self.state, self.remote, PinStore(Path(tempfile.gettempdir()) / "spinzero-mock-pins.json"))  # never the real pins
-            self._make_queue()
+            self._make_screens()
             return
         from .ma_client import MAService
         from .sendspin_client import SendspinService
@@ -144,11 +146,17 @@ class App:
         self.room = ActiveRoom(self.state, self.sendspin, self.remote)
         self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
         self.library = LibraryScreen(self.state, self.remote)
-        self._make_queue()
+        self._make_screens()
 
-    def _make_queue(self) -> None:
+    def _make_screens(self) -> None:
+        """The Queue and Sound screens, which follow Music Assistant's updates."""
         self.queue = QueueScreen(self.state, self.remote)
-        self.remote.on_update = self.queue.sync
+        self.sound = SoundScreen(self.state, self.remote)
+        self.remote.on_update = self._on_remote_update
+
+    def _on_remote_update(self, changed: str | None) -> None:
+        self.queue.sync(changed)
+        self.sound.sync(changed)
 
     def stop(self) -> None:
         self._stop.set()
@@ -353,7 +361,7 @@ class App:
         return True
 
     async def dispatch(self, action: Action) -> None:
-        """Run one action; when it changes the screen, the Queue screen opens or lets go of a picked-up track."""
+        """Run one action; when it changes the screen, Queue or Sound opens (Queue lets go of a picked-up track)."""
         s = self.state
         before = s.view
         await self._dispatch(action)
@@ -363,6 +371,8 @@ class App:
             self.queue.cancel_move()
         if s.view == "queue":
             self.queue.open()
+        if s.view == "sound":
+            self.sound.open()
 
     async def _dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
         s, room = self.state, self.room
@@ -463,8 +473,14 @@ class App:
                     await self.queue.remove()
                 case Action.UNDO:
                     await self.queue.undo()
-                case Action.SELECT_UP | Action.SELECT_DOWN | Action.PAGE_UP | Action.PAGE_DOWN | Action.SELECT | Action.SELECT_HOLD:
-                    pass  # Sound fills in in step 7
+                case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "sound":
+                    self.sound.move(-1 if action is Action.SELECT_UP else 1)
+                case Action.VALUE_DOWN | Action.VALUE_UP:
+                    self.sound.change(-1 if action is Action.VALUE_DOWN else 1)
+                case Action.RESET:
+                    self.sound.reset()
+                case Action.LOUDNESS:
+                    self.sound.toggle_loudness()
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
 
@@ -681,6 +697,21 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     q.top = KITCHEN_CURRENT
     s.show_toast(f"Removed · {removed.title}", seconds=3600, key=("U", "UNDO"))
     shot("34_toast_removed", s)
+
+    s = remote_base(None)
+    s.update(view="sound")
+    s.sound.player_id, s.sound.settings = MOCK_SELF_ID, SoundSettings(bass=3, treble=-2, loudness=True)
+    shot("35_sound", s)
+
+    s = remote_base("living")
+    s.update(view="sound")
+    s.sound.player_id, s.sound.settings, s.sound.selected = "dining", SoundSettings(bass=5, treble=1, balance=-3), 2
+    shot("36_sound_group", s)
+
+    s = remote_base("kitchen")
+    s.update(view="sound")
+    s.sound.player_id, s.sound.settings, s.sound.problem = "kitchen", SoundSettings(), "locked"
+    shot("37_sound_locked", s)
 
     s = base()
     s.update(view="queue", api_status="offline")

@@ -8,7 +8,7 @@ there yet queues it for the API task to fetch (the UI asks for what it shows).
 
 Two sources feed it: Sendspin (this device as a speaker: audio, now playing,
 its own volume) and the Music Assistant API (every room; library, queues and
-sound settings later). The *active room* decides which one Now Playing and the
+sound settings). The *active room* decides which one Now Playing and the
 transport keys follow.
 """
 
@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from .queue import QueueList
+from .sound import SoundView
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -270,6 +271,7 @@ class AppState:
     search_text: str = ""
     search_focus: bool = False  # keys type into the search field
     pins: list[dict[str, str]] = field(default_factory=list)  # pinned Library items, in pin order
+    sound: SoundView = field(default_factory=SoundView)  # Sound screen: the speaker being edited
     queue: QueueList = field(default_factory=QueueList)  # Queue screen: the loaded part of the active room's queue
     images: ImageCache = field(default_factory=ImageCache, repr=False)
 

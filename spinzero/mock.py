@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 
 from .library import FILTERS, LibItem, album_actions, all_tracks_row
 from .queue import QueueRow
+from .sound import SoundSettings
 from .state import ART_PX, COVER_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -219,6 +220,7 @@ class MockMA:
         self._wake = asyncio.Event()
         self._queues = {pid: mock_queue(pid) for pid in (MOCK_SELF_ID, "kitchen")}
         self._next_id = 0
+        self._sound: dict[str, SoundSettings] = {"kitchen": SoundSettings(bass=3, treble=-2, loudness=True)}
         self.on_update: Callable[[str | None], None] | None = None
 
     def _updated(self, queue_id: str | None = None) -> None:
@@ -435,6 +437,17 @@ class MockMA:
         room.queue_size = len(rows)
         self._updated(queue_id)
         return True
+
+    # -- sound -------------------------------------------------------------------
+
+    async def sound_get(self, player_id: str) -> SoundSettings:
+        await asyncio.sleep(MOCK_DELAY_S)
+        if player_id == "office":
+            raise PermissionError("mock: not an admin")
+        return self._sound.get(player_id, SoundSettings())
+
+    async def sound_save(self, player_id: str, settings: SoundSettings) -> None:
+        self._sound[player_id] = settings
 
     async def seek(self, player_id: str, position_ms: int) -> None:
         room = self._room(player_id)

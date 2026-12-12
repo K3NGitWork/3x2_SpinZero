@@ -10,7 +10,7 @@ SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assis
 
 The keys under the screen match the icons drawn above them.
 
-Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms. Sound is being built; for now it shows its frame.
+Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms.
 
 | Key | Rooms |
 | --- | --- |
@@ -43,6 +43,15 @@ Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Ro
 | hold 5 | pick it up, then 4 / 6 move it one place, 5 drops it, Esc puts it back |
 
 Played tracks are dimmed and the current one is orange; only the tracks after it can be moved or removed (a Music Assistant rule).
+
+| Key | Sound (the active room's) |
+| --- | --- |
+| 4 / 6 | select a row |
+| Left / Right (Z / C) | change it: bass and treble -10 to +10 dB, balance L10 to R10, loudness on / off; on a group's Speaker row, the member to set |
+| 5, 0 | reset the row (0 dB, centre, off) |
+| Enter | loudness on / off |
+
+Sound settings are saved in Music Assistant, in the speaker's DSP chain (about 0.6 s after the last key, since a save can restart the stream briefly). SpinZero changes only its own filters there (one tone control, one balance, its loudness lift) and keeps any others set in the web UI. Changing DSP settings needs a Music Assistant admin account.
 
 | Key | Now Playing |
 | --- | --- |
@@ -90,6 +99,7 @@ pytest
 | `spinzero/rooms.py` | Rooms screen: rows, selection and actions |
 | `spinzero/library.py`, `pins.py` | Library screen: drill-down, paging, search; pins kept on this device |
 | `spinzero/queue.py` | Queue screen: the loaded window around the current track, play, move, remove, undo |
+| `spinzero/sound.py` | Sound screen: bass, treble, balance, loudness in Music Assistant's DSP chain |
 | `spinzero/control.py` | sends transport and volume to the active room (Sendspin or the API) |
 | `spinzero/ui.py`, `render.py` | screens and drawing |
 | `spinzero/display.py` | framebuffer, window and headless displays |
