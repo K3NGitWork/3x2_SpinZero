@@ -81,11 +81,11 @@ The examples use the default user and host, `pi@cardputerzero.local`. Use your o
 
 ### Install by hand
 
-1. Get `spinzero_2.0.0_arm64.deb`, either from the [Releases page](https://github.com/K3NGitWork/3x2_SpinZero/releases) or built yourself (see below).
+1. Get `spinzero_2.0.1_arm64.deb`, either from the [Releases page](https://github.com/K3NGitWork/3x2_SpinZero/releases) or built yourself (see below).
 2. Copy it to the CardputerZero:
 
    ```sh
-   scp spinzero_2.0.0_arm64.deb pi@cardputerzero.local:
+   scp spinzero_2.0.1_arm64.deb pi@cardputerzero.local:
    ```
 
 3. Install it on the device. Use `apt`, not `dpkg -i`, because apt also installs what the package depends on (PortAudio, PipeWire ALSA, evdev, fonts):
@@ -93,7 +93,7 @@ The examples use the default user and host, `pi@cardputerzero.local`. Use your o
    ```sh
    ssh pi@cardputerzero.local
    sudo apt update
-   sudo apt install ./spinzero_2.0.0_arm64.deb
+   sudo apt install ./spinzero_2.0.1_arm64.deb
    ```
 
 4. The first install adds `pi` to the `input`, `video` and `audio` groups. Restart the CardputerZero once (`sudo reboot`) so this takes effect.
@@ -106,10 +106,10 @@ To update, install the newer `.deb` the same way. Your settings, login and pins 
 Build on a computer. Building on the device runs out of memory. You need Python 3 with pip and `dpkg-deb`, and the build fetches prebuilt aarch64 wheels from PyPI:
 
 ```sh
-packaging/build_deb.sh            # writes dist/spinzero_2.0.0_arm64.deb
+packaging/build_deb.sh            # writes dist/spinzero_2.0.1_arm64.deb
 ```
 
-`install.sh` does steps 3 and 4 in one go, and also creates the config: `scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:`, then `ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'`. [docs/DEPLOY.md](docs/DEPLOY.md) has the details: audio levels, first start, troubleshooting.
+`install.sh` does steps 3 and 4 in one go, and also creates the config: `scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:`, then `ssh pi@cardputerzero.local './install.sh spinzero_2.0.1_arm64.deb'`. [docs/DEPLOY.md](docs/DEPLOY.md) has the details: audio levels, first start, troubleshooting.
 
 ## Change the config over SSH
 
