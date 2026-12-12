@@ -214,3 +214,19 @@ def test_sound_settings_reach_the_config_api(tmp_path):
 
     assert asyncio.run(go()) == SoundSettings()
     assert saved and saved[0][0] == "kitchen"
+
+
+def test_home_assistant_tokens_are_told_apart_from_music_assistant_ones():
+    import base64
+    import json
+
+    from spinzero.ma_auth import looks_like_home_assistant_token
+
+    def jwt(claims: dict) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return f"eyJhbGciOiJIUzI1NiJ9.{body}.c2ln"
+
+    assert looks_like_home_assistant_token(jwt({"iss": "abc123", "iat": 1797063507, "exp": 2112423507}))
+    assert not looks_like_home_assistant_token(jwt({"sub": "user1", "jti": "t1", "exp": 2112423507, "is_long_lived": True}))
+    assert not looks_like_home_assistant_token("not-a-jwt")
+    assert not looks_like_home_assistant_token("a.%%%.c")

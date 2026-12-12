@@ -21,9 +21,12 @@ music_assistant:
   # your Music Assistant login on the screen the first time. Set these only to
   # skip that, or when the server sits behind a proxy.
   url: null                   # e.g. http://192.168.1.10:8095
-  # Either a long-lived token (Music Assistant > your profile > tokens) ...
+  # Music Assistant 2.7+ asks every app to log in. Either a Music Assistant
+  # access token: open Music Assistant itself (http://<server>:8095, not the
+  # Home Assistant sidebar), Settings > Users > ... > Access tokens > New token.
+  # A Home Assistant long-lived token does not work here ...
   token: ""                   # or the SPINZERO_MA_TOKEN environment variable
-  # ... or a username and password: SpinZero logs in and keeps a token.
+  # ... or your Music Assistant username and password: SpinZero logs in and keeps a token.
   username: ""
   password: ""
   verify_ssl: true

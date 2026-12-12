@@ -31,7 +31,7 @@ from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
 from .library import FILTERS, PAGE, PROVIDER_ORDER, LibItem, album_actions, all_tracks_row
-from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
+from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore, looks_like_home_assistant_token
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings, merge_dsp, settings_from_dsp
 from .state import AppState, Room
@@ -129,7 +129,14 @@ class MAService:
                 except (AuthenticationFailed, AuthenticationRequired, InvalidToken) as exc:
                     logger.warning("Music Assistant rejected the token: %s", exc)
                     if self._config.token:
-                        self._state.update(api_status="error", api_error="TOKEN REJECTED")
+                        if looks_like_home_assistant_token(self._config.token):
+                            logger.warning(
+                                "music_assistant.token is a Home Assistant token. Make one in Music Assistant itself: "
+                                "http://<server>:8095 > Settings > Users > ... > Access tokens > New token"
+                            )
+                            self._state.update(api_status="error", api_error="HA TOKEN, NOT MA")
+                        else:
+                            self._state.update(api_status="error", api_error="TOKEN REJECTED")
                         await self._sleep_retry(len(RETRY_S) - 1)
                     elif self._config.username:
                         # A fresh login with the config password next time, but not in a tight loop.
