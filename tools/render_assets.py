@@ -20,6 +20,11 @@ from pathlib import Path
 import cairosvg
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from spinzero.render import MARKER_FRAMES
+from spinzero.splash import ARM_FRAMES
+
 OUT = Path(__file__).resolve().parent.parent / "spinzero" / "assets"
 
 # name -> (inner svg, viewBox size, stroke width in viewBox units, extra attrs)
@@ -107,7 +112,6 @@ TURNTABLE = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" vi
 # platter centre while the art and the arm stay still.
 MARKER = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
 <path d="M45 2v6" stroke="#FF5A00" stroke-width="2" transform="rotate({angle:.2f} 45 43)"/></svg>"""
-MARKER_FRAMES = 72  # 5 degree steps
 
 TURNTABLE_WAITING = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
 <circle cx="45" cy="43" r="41" stroke="#5A5A5A" stroke-width="2" stroke-dasharray="3 3"/>
@@ -124,7 +128,6 @@ ARM = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox=
 
 ARM_PARKED_DEG = -20.0
 ARM_PLAYING_DEG = -2.7
-ARM_FRAMES = 18
 
 LOGIN = """<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none" stroke="{color}" stroke-width="2">
 <circle cx="28" cy="28" r="26"{dash}/><circle cx="28" cy="28" r="17" stroke="#2E2E2E"/><circle cx="28" cy="28" r="6"/>

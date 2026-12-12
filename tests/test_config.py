@@ -76,3 +76,9 @@ def test_music_assistant_url_gets_the_default_port():
     assert parse_config({"music_assistant": {"url": "https://ma.example.com"}}).music_assistant.url == "https://ma.example.com"
     with pytest.raises(ConfigError):
         parse_config({"music_assistant": {"url": "http://host:99999"}})
+
+
+def test_audio_device_index_is_passed_as_text():
+    # sendspin's resolve_audio_device takes a numeric string as a PortAudio index
+    assert parse_config({"sendspin": {"audio_device": 2}}).sendspin.audio_device == "2"
+    assert parse_config({"sendspin": {"audio_device": "plughw:CARD=ES8389Audio"}}).sendspin.audio_device == "plughw:CARD=ES8389Audio"

@@ -13,10 +13,11 @@ from collections.abc import Callable
 
 from PIL import Image, ImageDraw
 
+from .control import REPEAT_CYCLE
 from .library import FILTERS, LibItem, album_actions, all_tracks_row
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings
-from .state import ART_PX, COVER_PX, AppState, Room
+from .state import ART_PX, COVER_PX, AppState, Room, clamp_volume, progress
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +74,8 @@ class MockSendspin:
             artist=artist,
             album=album,
             duration_ms=duration,
-            progress_ms=position_ms,
-            progress_at=time.monotonic(),
+            **progress(position_ms, 1.0 if playing else 0.0),
             playback="playing" if playing else "paused",
-            playback_speed=1.0 if playing else 0.0,
             artwork=make_artwork(*colors),
             artwork_version=s.artwork_version + 1,
             last_track=f"{title} · {artist}",
@@ -100,9 +99,7 @@ class MockSendspin:
         playing = s.playback != "playing"
         s.update(
             playback="playing" if playing else "paused",
-            playback_speed=1.0 if playing else 0.0,
-            progress_ms=pos,
-            progress_at=time.monotonic(),
+            **progress(pos, 1.0 if playing else 0.0),
         )
 
     async def next_track(self) -> None:
@@ -110,12 +107,12 @@ class MockSendspin:
 
     async def previous_track(self) -> None:
         if self._state.position_ms() > 3000:
-            self._state.update(progress_ms=0, progress_at=time.monotonic())
+            self._state.update(**progress(0))
         else:
             self._advance(-1)
 
     async def change_volume(self, delta: int) -> None:
-        self._state.update(volume=max(0, min(100, self._state.volume + delta)), muted=False)
+        self._state.update(volume=clamp_volume(self._state.volume + delta), muted=False)
 
     async def toggle_mute(self) -> None:
         self._state.update(muted=not self._state.muted)
@@ -124,13 +121,12 @@ class MockSendspin:
         self._state.update(shuffle=not self._state.shuffle)
 
     async def cycle_repeat(self) -> None:
-        nxt = {"off": "all", "all": "one", "one": "off"}[self._state.repeat]
-        self._state.update(repeat=nxt)
+        self._state.update(repeat=REPEAT_CYCLE[self._state.repeat])
 
     async def seek_relative(self, offset_ms: int) -> None:
         s = self._state
         pos = max(0, min(s.duration_ms, s.position_ms() + offset_ms))
-        s.update(progress_ms=pos, progress_at=time.monotonic())
+        s.update(**progress(pos))
 
 
 MOCK_SELF_ID = "spinzero-mock"
@@ -259,7 +255,7 @@ class MockMA:
 
     async def play_pause(self, player_id: str) -> None:
         room = self._room(player_id)
-        room.elapsed_ms, room.elapsed_at = room.position_ms(), time.monotonic()
+        room.set_elapsed(room.position_ms())
         room.playback = "paused" if room.playback == "playing" else "playing"
         self._state.touch()
 
@@ -274,7 +270,7 @@ class MockMA:
         title, artist, _album, duration, _colors = TRACKS[(index + step) % len(TRACKS)]
         room.title, room.artist, room.duration_ms = title, artist, duration
         room.image_url = f"mock://{(index + step) % len(TRACKS)}"
-        room.elapsed_ms, room.elapsed_at = 0, time.monotonic()
+        room.set_elapsed(0)
         self._state.touch()
 
     async def next_track(self, player_id: str) -> None:
@@ -319,10 +315,12 @@ class MockMA:
         s = self._state
         if source_player_id == s.self_room_id:  # this device plays what Sendspin says
             source.title, source.artist, source.duration_ms = s.title, s.artist, s.duration_ms
-            source.elapsed_ms, source.elapsed_at, source.playback = s.position_ms(), time.monotonic(), s.playback
+            source.set_elapsed(s.position_ms())
+            source.playback = s.playback
         for field_name in ("title", "artist", "image_url", "duration_ms", "shuffle", "repeat"):
             setattr(target, field_name, getattr(source, field_name))
-        target.elapsed_ms, target.elapsed_at, target.playback = source.position_ms(), time.monotonic(), "playing"
+        target.set_elapsed(source.position_ms())
+        target.playback = "playing"
         source.playback, source.title, source.artist, source.image_url = "stopped", None, None, None
         self._state.touch()
         return True
@@ -371,7 +369,8 @@ class MockMA:
             room = self._room(player_id)
             room.title, room.artist = item.title, item.subtitle.split(" · ")[0]
             room.image_url, room.playback = item.image_url, "playing"
-            room.elapsed_ms, room.elapsed_at, room.duration_ms = 0, time.monotonic(), 200_000
+            room.set_elapsed(0)
+            room.duration_ms = 200_000
             self._state.touch()
         return True
 
@@ -379,7 +378,8 @@ class MockMA:
 
     def _set_current(self, room: Room, row: QueueRow) -> None:
         room.title, room.artist, room.duration_ms = row.title, row.subtitle, row.duration_s * 1000
-        room.elapsed_ms, room.elapsed_at, room.playback = 0, time.monotonic(), "playing"
+        room.set_elapsed(0)
+        room.playback = "playing"
         self._updated()
 
     def _queue(self, queue_id: str) -> tuple[Room, list[QueueRow]]:
@@ -453,5 +453,5 @@ class MockMA:
 
     async def seek(self, player_id: str, position_ms: int) -> None:
         room = self._room(player_id)
-        room.elapsed_ms, room.elapsed_at = position_ms, time.monotonic()
+        room.set_elapsed(position_ms)
         self._state.touch()

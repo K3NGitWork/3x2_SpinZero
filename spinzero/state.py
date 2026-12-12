@@ -109,6 +109,10 @@ class Room:
             pos = min(pos, self.duration_ms)
         return max(0, pos)
 
+    def set_elapsed(self, ms: int) -> None:
+        """Move the play position: ``elapsed_ms`` and ``elapsed_at`` always change together."""
+        self.elapsed_ms, self.elapsed_at = ms, time.monotonic()
+
 
 @dataclass(frozen=True)
 class NowPlaying:
@@ -219,6 +223,21 @@ class LoginForm:
 
     def set_value(self, index: int, text: str) -> None:
         setattr(self, self.FIELDS[index], text)
+
+
+def progress(position_ms: int, speed: float | None = None) -> dict[str, Any]:
+    """AppState changes for a new track position: ``progress_ms`` and ``progress_at`` always move
+    together (and ``playback_speed`` when given), so :meth:`AppState.position_ms` extrapolates
+    from the right moment. Use as ``state.update(**progress(pos), ...)``."""
+    changes: dict[str, Any] = {"progress_ms": position_ms, "progress_at": time.monotonic()}
+    if speed is not None:
+        changes["playback_speed"] = speed
+    return changes
+
+
+def clamp_volume(volume: float) -> int:
+    """A volume inside 0 to 100."""
+    return int(max(0, min(100, volume)))
 
 
 @dataclass
@@ -343,6 +362,11 @@ class AppState:
         return self.api_status == "connected"
 
     # -- the active room ---------------------------------------------------
+
+    @property
+    def pairing_open(self) -> bool:
+        """Music Assistant is pairing and the code is on screen."""
+        return self.ma_status == "pairing" and bool(self.pairing_code)
 
     @property
     def active_is_self(self) -> bool:

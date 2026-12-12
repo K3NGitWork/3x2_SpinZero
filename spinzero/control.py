@@ -7,9 +7,12 @@ to do; this module decides where it goes.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
-from .state import AppState
+from .state import AppState, clamp_volume
+
+if TYPE_CHECKING:
+    from .services import Remote, Speaker
 
 REPEAT_CYCLE = {"off": "all", "all": "one", "one": "off"}
 
@@ -17,7 +20,7 @@ REPEAT_CYCLE = {"off": "all", "all": "one", "one": "off"}
 class ActiveRoom:
     """Routes commands to Sendspin (this device) or the API (another room)."""
 
-    def __init__(self, state: AppState, sendspin: Any, remote: Any) -> None:
+    def __init__(self, state: AppState, sendspin: Speaker, remote: Remote) -> None:
         self._state = state
         self._sendspin = sendspin
         self._remote = remote
@@ -45,7 +48,7 @@ class ActiveRoom:
             await self._sendspin.change_volume(delta)
             return
         room = self._state.rooms[pid]
-        await self._remote.set_volume(pid, max(0, min(100, room.effective_volume + delta)))
+        await self._remote.set_volume(pid, clamp_volume(room.effective_volume + delta))
 
     async def toggle_mute(self) -> None:
         pid = self._target()

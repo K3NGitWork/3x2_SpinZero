@@ -18,9 +18,10 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from .services import Remote
     from .state import AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ class QueueList:
 class QueueScreen:
     """The Queue screen's actions, on the active room's queue (``remote``: MAService or MockMA)."""
 
-    def __init__(self, state: AppState, remote: Any) -> None:
+    def __init__(self, state: AppState, remote: Remote) -> None:
         self._state = state
         self._remote = remote
         self._loads: set[asyncio.Task[None]] = set()

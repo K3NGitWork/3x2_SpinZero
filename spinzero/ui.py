@@ -31,9 +31,29 @@ from .library import (
     root_page,
 )
 from .queue import QueueList, QueueRow
-from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, RING, SELECTED, WARM, Canvas, Color, ellipsize, font
+from .render import (
+    BG,
+    BLUE,
+    DIM,
+    DIMMER,
+    FG,
+    GREEN,
+    GRID,
+    MARKER_FRAMES,
+    ORANGE,
+    RED,
+    REPEAT_OFF,
+    RING,
+    SELECTED,
+    WARM,
+    Canvas,
+    Color,
+    ellipsize,
+    font,
+)
 from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
 from .sound import BALANCE_STEPS, SOUND_ROWS, TONE_DB, SoundSettings, format_balance, format_db, speaker_rows
+from .splash import ARM_FRAMES
 from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, Room, format_time, view_step
 
 logger = logging.getLogger(__name__)
@@ -41,8 +61,6 @@ logger = logging.getLogger(__name__)
 # key bar geometry (M5 guideline: icons centred over keys 4-8 at y 153)
 KEY_X = (49, 105, 161, 217, 273)
 KEY_BAR_TOP = 136
-ARM_FRAMES = 18
-MARKER_FRAMES = 72  # pre-rendered positions of the spinning 12 o'clock marker
 SPIN_RPM = 33.3
 STACK_X, STACK_Y, STACK_W, STACK_H = 10, 25, 98, 96  # turntable + art + arm layers
 MARQUEE_DELAY_S = 1.5
@@ -88,6 +106,26 @@ SPEAKER_NAME_W = 120  # Sound: the speaker's name between ‹ and ›
 PLACEHOLDER_TITLE_W, PLACEHOLDER_SUB_W = (150, 110, 170), (90, 70, 110)
 
 
+def draw_turntable_card(
+    c: Canvas, arm_frame: int, title: str, lines: tuple[tuple[str, Color], tuple[str, Color]], status: str, color: Color, dots: int | None
+) -> None:
+    """The empty turntable with a title, two lines and a status word (dots after it, unless None).
+
+    Shared by the waiting screen and the boot splash (tools/render_splash.py), so the
+    splash hands over to the first real frame without a jump.
+    """
+    c.paste(r.asset("turntable_waiting.png"), 10, 25)
+    c.paste(r.asset(f"arm_{arm_frame:02d}.png"), 10, 25)
+    sans = font("sans", 15)
+    c.text(TITLE_X, 30, ellipsize(title, sans, TITLE_W), sans, FG, line_height=18)
+    mono = font("mono", 12)
+    for y, (text, line_color) in zip((56, 71), lines, strict=True):
+        c.text(TITLE_X, y, text, mono, line_color, line_height=15, spacing=0.5)
+    right = c.text(TITLE_X, 102, status, mono, color, line_height=15, spacing=1)
+    if dots is not None:
+        c.dots(right + 6, 109, color, dots)
+
+
 @dataclass
 class KeySlot:
     icon: str | None  # None = empty slot
@@ -118,7 +156,7 @@ class Renderer:
         self._art_cache: tuple[tuple, Image.Image | None] = ((), None)
         # Fast path while playing: the frame minus the turntable is reused until
         # something in it changes, and only the spinning turntable is redrawn.
-        self._rest: tuple[tuple, Image.Image] | None = None
+        self._static_frame: tuple[tuple, Image.Image] | None = None
         self._stacks: dict[tuple[int, int, int], Image.Image] = {}
         self.animating = False
 
@@ -131,21 +169,17 @@ class Renderer:
         frame = self._screen(s, wall, now)
         if s.help_open:
             self.animating = False  # the overlay hides what moves
-            if self._pairing_open(s) or s.login_open:
+            if s.pairing_open or s.login_open:
                 frame = Canvas().image  # their keys are not the screen's: no key bar under the help
             self._help(Canvas.wrap(frame), s, wall)
         else:
             self._toast(frame, s, now)
         return frame
 
-    @staticmethod
-    def _pairing_open(s: AppState) -> bool:
-        return s.ma_status == "pairing" and bool(s.pairing_code)
-
     def _screen(self, s: AppState, wall: time.struct_time, now: float) -> Image.Image:
         """The current screen, without toast or help."""
         c = Canvas()
-        if self._pairing_open(s):
+        if s.pairing_open:
             self._pairing(c, s, wall, now)
         elif s.login_open:
             self._login(c, s, wall, now)
@@ -162,20 +196,20 @@ class Renderer:
         """Now Playing with a track: reuse the static part, redraw only the turntable."""
         playing = np.playback == "playing"
         stack = self._turntable_stack(np, playing, now)
-        key = self._rest_key(s, np, wall, now)
-        if key is not None and self._rest is not None and self._rest[0] == key:
-            frame = self._rest[1].copy()
+        key = self._static_frame_key(s, np, wall, now)
+        if key is not None and self._static_frame is not None and self._static_frame[0] == key:
+            frame = self._static_frame[1].copy()
             if playing:
                 self.animating = True
         else:
             c = Canvas()
             self._now_playing(c, s, np, wall, now)
             frame = c.image
-            self._rest = (key, frame.copy()) if key is not None else None
+            self._static_frame = (key, frame.copy()) if key is not None else None
         frame.paste(stack, (STACK_X, STACK_Y))
         return frame
 
-    def _rest_key(self, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> tuple | None:
+    def _static_frame_key(self, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> tuple | None:
         """What the non-turntable part depends on, or None while it animates by itself."""
         if font("sans", 14).getlength(np.title or "") > TITLE_W:
             return None  # marquee
@@ -347,11 +381,11 @@ class Renderer:
         return {"connecting": ("ma_dashed", DIM), "login": ("ma_dashed", ORANGE)}.get(s.api_status, ("ma_dashed", RED))
 
     def _edge_tabs(self, c: Canvas, left_label: str, right_label: str) -> None:
-        mono10 = font("mono", 10)
+        mono12 = font("mono", 12)  # the brief's minimum; three letters fill the 22 px tab
         for x, chevron, label in ((0, "chevron_left", left_label), (298, "chevron_right", right_label)):
             c.rect(x, KEY_BAR_TOP + 6, 22, 28, GRID)
             c.icon(chevron, 10, FG, x + 11, KEY_BAR_TOP + 14)
-            c.text(x + 11, KEY_BAR_TOP + 20, label, mono10, FG, line_height=11, anchor="m")
+            c.text(x + 11, KEY_BAR_TOP + 20, label, mono12, FG, line_height=13, anchor="m")
 
     def _key_bar(self, c: Canvas, slots: list[KeySlot], tabs: tuple[str, str] | None) -> None:
         if tabs is not None:
@@ -554,26 +588,18 @@ class Renderer:
         return round(min(overflow, (t - MARQUEE_DELAY_S) * MARQUEE_SPEED)) if t > MARQUEE_DELAY_S else 0
 
     def _waiting(self, c: Canvas, s: AppState, now: float) -> None:
-        c.paste(r.asset("turntable_waiting.png"), 10, 25)
         self._anim.arm_frame = 0
-        c.paste(r.asset("arm_00.png"), 10, 25)
-        x = TITLE_X
-        c.text(x, 30, ellipsize(s.player_name, font("sans", 15), TITLE_W), font("sans", 15), FG, line_height=18)
         mono = font("mono", 12)
         if s.ma_status == "error":
-            c.text(x, 56, "AUDIO PROBLEM", mono, RED, line_height=15, spacing=0.5)
-            c.text(x, 71, ellipsize(s.ma_error or "", mono, TITLE_W), mono, DIM, line_height=15, spacing=0.5)
-            c.text(x, 102, "SEE THE LOG FILE", mono, DIM, line_height=15, spacing=1)
+            lines = ("AUDIO PROBLEM", RED), (ellipsize(s.ma_error or "", mono, TITLE_W), DIM)
+            status, color, dots = "SEE THE LOG FILE", DIM, None
         elif s.ma_status == "offline":
-            c.text(x, 56, "LOST MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
-            c.text(x, 71, "CHECK WI-FI", mono, DIM, line_height=15, spacing=0.5)
-            right = c.text(x, 102, "OFFLINE", mono, RED, line_height=15, spacing=1)
-            c.dots(right + 6, 109, RED, self._phase(now))
+            lines = ("LOST MUSIC ASSISTANT", DIM), ("CHECK WI-FI", DIM)
+            status, color, dots = "OFFLINE", RED, self._phase(now)
         else:
-            c.text(x, 56, "ADD THIS SPEAKER IN", mono, DIM, line_height=15, spacing=0.5)
-            c.text(x, 71, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
-            right = c.text(x, 102, "WAITING", mono, ORANGE, line_height=15, spacing=1)
-            c.dots(right + 6, 109, ORANGE, self._phase(now))
+            lines = ("ADD THIS SPEAKER IN", DIM), ("MUSIC ASSISTANT", DIM)
+            status, color, dots = "WAITING", ORANGE, self._phase(now)
+        draw_turntable_card(c, 0, s.player_name, lines, status, color, dots)
         off = GRID
         self._key_bar(
             c,
