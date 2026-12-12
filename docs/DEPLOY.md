@@ -14,9 +14,9 @@ SpinZero ships as a Debian package that puts it in the CardputerZero launcher. I
 Build the package on a computer, not on the device: fetching the dependencies needs more memory than the CardputerZero has free, and it runs out and reboots. `packaging/build_deb.sh` downloads prebuilt aarch64 wheels, so it runs on any Linux machine with Python 3 and `dpkg-deb` (on macOS: `brew install dpkg`, or use a Debian container):
 
 ```sh
-packaging/build_deb.sh                       # -> dist/spinzero_2.0.0_arm64.deb
-scp dist/spinzero_2.0.0_arm64.deb install.sh pi@cardputerzero.local:
-ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'
+packaging/build_deb.sh                       # -> dist/spinzero_2.0.1_arm64.deb
+scp dist/spinzero_2.0.1_arm64.deb install.sh pi@cardputerzero.local:
+ssh pi@cardputerzero.local './install.sh spinzero_2.0.1_arm64.deb'
 ```
 
 `install.sh` installs the `.deb` with apt (which pulls `python3-evdev`, `python3-yaml`, `libportaudio2` and the fonts) and creates your config. The package itself adds the device user (`pi`) to the `input`, `video` and `audio` groups, so an install from the CardputerZero AppStore gets them too. If it added you to a group, restart the CardputerZero once. Use your own username and host in place of `pi@cardputerzero.local`.
