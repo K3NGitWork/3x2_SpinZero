@@ -432,7 +432,7 @@ class LibraryScreen:
         if page.generation != gen:
             return
         first = not page.items
-        if first and page.is_tracklist and page.parent is not None:
+        if first and page.is_tracklist and page.parent is not None and error is None:  # no "0 tracks" header over an error
             items = [detail_header(page.parent), *items]
         page.items.extend(items)
         if first:

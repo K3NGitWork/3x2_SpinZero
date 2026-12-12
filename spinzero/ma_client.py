@@ -22,7 +22,7 @@ import contextlib
 import io
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -51,6 +51,19 @@ class LoginError(Exception):
         self.ask_server = ask_server  # the server address is the problem: show its field
 
 
+# The API schema from which these music/* calls take limit and offset
+# (music_assistant_client.constants). Older servers get the whole list at once.
+PAGED_LISTING_SCHEMA = {
+    "get_album_tracks": 89,
+    "get_artist_albums": 92,
+    "get_artist_tracks": 92,
+    "get_playlist_tracks": 93,
+    "get_podcast_episodes": 93,
+    "browse": 94,
+}
+GROUP_MUTE_SCHEMA = 101  # players/cmd/group_volume_mute
+
+
 class MAService:
     """Owns the Music Assistant API connection."""
 
@@ -64,6 +77,7 @@ class MAService:
         self._login_request: tuple[str, str, str] | None = None
         self._connected = False
         self._base_url = ""  # the server URL in use, for relative image paths
+        self._unpaged: dict[tuple[str, ...], list[Any]] = {}  # see _page
         # Told about every update: None after the rooms changed, a queue id when that queue's tracks changed.
         self.on_update: Callable[[str | None], None] | None = None
 
@@ -452,7 +466,11 @@ class MAService:
         room = self._state.rooms.get(player_id)
         if group is None:
             group = room is not None and room.uses_group_volume
-        if group:
+        if group and self._schema() < GROUP_MUTE_SCHEMA and room is not None and room.members:
+            # older servers have no group mute: mute every member instead
+            for member in room.members:
+                await self._call("players.volume_mute", member, muted)
+        elif group:
             await self._call("players.group_volume_mute", player_id, muted)
         else:
             await self._call("players.volume_mute", player_id, muted)
@@ -513,10 +531,10 @@ class MAService:
         if source == "services":
             return [self._item(i) for i in await m.browse(None)], True
         if source.startswith("browse:"):
-            items = await m.browse(source[7:], limit=PAGE, offset=offset)
+            items = await self._page(m.browse, (source[7:],), offset)
             return [self._item(i) for i in items], len(items) < PAGE
         if source == "artist_tracks" and parent is not None:
-            items = await m.get_artist_tracks(*item_ref(parent), limit=PAGE, offset=offset)
+            items = await self._page(m.get_artist_tracks, item_ref(parent), offset)
             return [self._item(i) for i in items], len(items) < PAGE
         if source == "item" and parent is not None:
             return await self._open(parent, offset)
@@ -545,21 +563,40 @@ class MAService:
         if parent.media_type == "artist":
             if offset == 0:
                 head.append(all_tracks_row(parent))
-            albums = await m.get_artist_albums(*ref, limit=PAGE, offset=offset)
+            albums = await self._page(m.get_artist_albums, ref, offset)
             return head + [self._item(i) for i in albums], len(albums) < PAGE
         if parent.media_type in ("album", "playlist") and offset == 0:
             head = album_actions()
         if parent.media_type == "album":
-            tracks = await m.get_album_tracks(*ref, limit=PAGE, offset=offset)
+            tracks = await self._page(m.get_album_tracks, ref, offset)
         elif parent.media_type == "playlist":
-            tracks = await m.get_playlist_tracks(*ref, limit=PAGE, offset=offset)
+            tracks = await self._page(m.get_playlist_tracks, ref, offset)
         elif parent.media_type == "podcast":
-            tracks = await m.get_podcast_episodes(*ref, limit=PAGE, offset=offset)
+            tracks = await self._page(m.get_podcast_episodes, ref, offset)
         elif parent.media_type == "folder" and parent.source.startswith("browse:"):
-            tracks = await m.browse(parent.source[7:], limit=PAGE, offset=offset)
+            tracks = await self._page(m.browse, (parent.source[7:],), offset)
         else:
             return [], True
         return head + [self._item(t) for t in tracks], len(tracks) < PAGE
+
+    def _schema(self) -> int:
+        """The server's API schema version (a high number until connected, so nothing is held back)."""
+        info = self._client.server_info if self._client is not None else None
+        return info.schema_version if info is not None else 10_000
+
+    async def _page(self, call: Callable[..., Awaitable[list[Any]]], args: tuple[str, ...], offset: int) -> list[Any]:
+        """One PAGE of a music listing from ``offset``.
+
+        Servers with an API schema below PAGED_LISTING_SCHEMA[call] refuse limit and
+        offset on these calls (the client raises "Command not available"), so there the
+        whole list is fetched once and the following pages are cut from that copy.
+        """
+        if self._schema() >= PAGED_LISTING_SCHEMA.get(call.__name__, 0):
+            return list(await call(*args, limit=PAGE, offset=offset))
+        key = (call.__name__, *args)
+        if offset == 0 or key not in self._unpaged:
+            self._unpaged = {key: list(await call(*args))}  # only the list being scrolled is kept
+        return self._unpaged[key][offset : offset + PAGE]
 
     async def resolve(self, item: LibItem) -> LibItem:
         """A pinned item (only its uri is kept) as a full item, so it can be opened."""
