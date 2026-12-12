@@ -204,3 +204,39 @@ def test_another_room_shows_its_own_queue():
         assert s.queue.queue_id == MOCK_SELF_ID and len(s.queue.rows) == 3
 
     asyncio.run(run())
+
+
+def test_a_failed_load_does_not_retry_in_a_loop():
+    async def run():
+        s, screen, remote = _screen()
+        screen.open()
+        await _settle()
+        calls = 0
+
+        async def broken(*_args):
+            nonlocal calls
+            calls += 1
+            raise ConnectionError("down")
+
+        remote.queue_items = broken
+        screen.move(len(s.queue.rows))  # to the end: but the window is the whole queue, so force a load
+        s.queue.done = False
+        screen.sync()
+        await _settle()
+        assert calls == 1 and s.queue.error
+
+    asyncio.run(run())
+
+
+def test_an_own_change_keeps_the_selection():
+    async def run():
+        s, screen, _ = _screen()
+        screen.open()
+        await _settle()
+        screen.move(3)
+        row = s.queue.selected_row
+        screen.sync("kitchen")  # what Music Assistant sends after any change
+        await _settle()
+        assert s.queue.selected_row == row
+
+    asyncio.run(run())

@@ -677,6 +677,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     removed = q.selected_row
     assert removed is not None
     del q.rows[q.selected - q.offset]
+    s.rooms["kitchen"].queue_size -= 1
     q.top = KITCHEN_CURRENT
     s.show_toast(f"Removed · {removed.title}", seconds=3600, key=("U", "UNDO"))
     shot("34_toast_removed", s)

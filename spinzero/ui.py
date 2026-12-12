@@ -69,6 +69,9 @@ TOAST_TEXT_X = TOAST_X + 21  # after the orange / red square
 QUEUE_HEAD_Y = 18  # the Queue's line above the list: position, time left, shuffle / repeat
 QUEUE_TOP, QUEUE_H = 34, 102  # the Queue's list: three rows and a peek of the fourth
 MOVING_BG = (0x22, 0x22, 0x22)  # a picked-up Queue track
+QUEUE_EMPTY_TOP, QUEUE_EMPTY_KEYS_GAP = 46, 38  # the empty Queue: icon centre, second line to the key caps
+LEVEL_BARS = (8, 13, 5)  # heights of the orange bars in the current track's cell
+HEAD_ICON_GAP = 6  # between the shuffle and repeat icons
 # loading placeholder bars: title and subtitle widths, by row
 PLACEHOLDER_TITLE_W, PLACEHOLDER_SUB_W = (150, 110, 170), (90, 70, 110)
 
@@ -811,7 +814,7 @@ class Renderer:
 
     def _list_message(
         self, c: Canvas, icon: str | None, color: Color, line1: str, line2: str, keys: list[tuple[str, str]],
-        *, top: int = MESSAGE_TOP, keys_gap: int = 46,
+        *, top: int = MESSAGE_TOP, keys_gap: int = 46,  # 46: the Library's empty and error states
     ) -> None:
         """Empty and error states: an icon (centred on ``top``), two lines, and the keys that help."""
         mono = font("mono", 12)
@@ -916,7 +919,7 @@ class Renderer:
                 self._list_message(c, "cloud", RED, q.error, "CHECK MUSIC ASSISTANT", [("ESC", "BACK")])
             else:
                 self._list_message(c, "queue_empty", DIMMER, "QUEUE EMPTY", "PICK SOMETHING TO PLAY",
-                                   [("FN+1", "LIBRARY"), ("/", "SEARCH")], top=46, keys_gap=38)
+                                   [("FN+1", "LIBRARY"), ("/", "SEARCH")], top=QUEUE_EMPTY_TOP, keys_gap=QUEUE_EMPTY_KEYS_GAP)
             return None
         self._queue_head(c, q, room, cur, now)
         y = QUEUE_TOP
@@ -928,7 +931,7 @@ class Renderer:
             self._queue_row(c, row, y, index, cur, moving=q.moving and index == q.selected, selected=index == q.selected, now=now)
             y += ROW_H
         c.rect(0, QUEUE_TOP + QUEUE_H, SCROLL_X, SCREEN_H - QUEUE_TOP - QUEUE_H, BG)  # the fourth row only peeks in
-        total = max(q.end, room.queue_size if room is not None else 0)
+        total = q.total(room)
         self._scroll_mark(c, QUEUE_TOP, QUEUE_H - 4, q.top / total, min(1.0, QUEUE_H / ROW_H / total))
         if q.moving:
             return ("check", None)
@@ -946,7 +949,7 @@ class Renderer:
                 c.text(x + 3, y - 1, key, mono, ORANGE if border == ORANGE else FG, line_height=15, spacing=1)
                 x = c.text(x + w + 4, y, word, mono, DIM, line_height=14, spacing=1) + 10
             return
-        total = max(q.end, room.queue_size if room is not None else 0)
+        total = q.total(room)
         if cur is None:
             c.text(x, y, f"{total} TRACKS", mono, FG, line_height=14, spacing=1)
         else:
@@ -956,7 +959,7 @@ class Renderer:
                 c.text(x, y, f"{format_time(left)}{'' if exact else '+'} LEFT", mono, DIM, line_height=14, spacing=1)
         shuffle, repeat = (room.shuffle, room.repeat) if room is not None else (False, "off")
         right = ROW_X + ROW_W - 2
-        c.icon("shuffle", 11, FG if shuffle else REPEAT_OFF, right - 11 - 6 - 5.5, y + 7)
+        c.icon("shuffle", 11, FG if shuffle else REPEAT_OFF, right - 11 - HEAD_ICON_GAP - 5.5, y + 7)
         c.icon("repeat", 11, FG if repeat != "off" else REPEAT_OFF, right - 5.5, y + 7)
         if repeat == "one":
             c.rect(right - 2, y + 11, 2, 2, ORANGE)
@@ -985,7 +988,7 @@ class Renderer:
         if moving:
             c.icon("move", 14, ORANGE, cell_x + CELL_PX / 2, y + ROW_H / 2)
         elif current:
-            for i, h in enumerate((8, 13, 5)):  # level bars
+            for i, h in enumerate(LEVEL_BARS):
                 c.rect(cell_x + 6 + 5 * i, y + 2 + CELL_PX - 6 - h, 3, h, ORANGE)
         else:
             c.icon("played" if played else "lines", 12, DIMMER if played else DIM, cell_x + CELL_PX / 2, y + ROW_H / 2)

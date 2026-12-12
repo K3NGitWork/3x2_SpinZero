@@ -19,6 +19,8 @@ from .state import ART_PX, COVER_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
 
+MOCK_DELAY_S = 0.05  # how long a mock Music Assistant answer takes
+
 TRACKS = (
     ("Harbour Lights", "Aino Vesala", "Low Tide", 214_000, ((255, 90, 0), (40, 20, 80))),
     ("Slow Motion", "Hollow Pines", "Paper Rooms", 362_000, ((91, 127, 255), (10, 30, 40))),
@@ -159,6 +161,7 @@ QUEUE_TITLES = (
     ("Kettle", "Tessa Marlow", 185),
 )
 KITCHEN_QUEUE_LEN = 48
+MOCK_TRACK_S = 200  # a track put back by Undo (the mock does not know its length)
 KITCHEN_CURRENT = 11
 
 
@@ -325,7 +328,7 @@ class MockMA:
     # -- library ---------------------------------------------------------------
 
     async def children(self, source: str, parent: LibItem | None, offset: int, flt: str) -> tuple[list[LibItem], bool]:
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(MOCK_DELAY_S)
         lib = mock_library()
         if source == "recent":
             return lib["track"][:2] + lib["album"][2:3] + lib["radio"][:1], True
@@ -357,7 +360,7 @@ class MockMA:
         return found
 
     async def search(self, text: str, flt: str) -> list[LibItem]:
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(MOCK_DELAY_S)
         needle = text.lower()
         return [i for t in FILTERS[1:] if flt in ("all", t) for i in mock_library().get(t, []) if needle in f"{i.title} {i.subtitle}".lower()]
 
@@ -380,22 +383,30 @@ class MockMA:
     def _queue(self, queue_id: str) -> tuple[Room, list[QueueRow]]:
         return self._room(queue_id), self._queues.setdefault(queue_id, [])
 
-    def _index(self, rows: list[QueueRow], item_id: str) -> int:
-        return next(i for i, r in enumerate(rows) if r.item_id == item_id)
+    def _index(self, rows: list[QueueRow], item_id: str) -> int | None:
+        index = next((i for i, r in enumerate(rows) if r.item_id == item_id), None)
+        if index is None:
+            self._state.show_toast("Music Assistant refused that", problem=True)
+        return index
 
     async def queue_items(self, queue_id: str, offset: int, limit: int) -> list[QueueRow]:
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(MOCK_DELAY_S)
         return self._queues.get(queue_id, [])[offset : offset + limit]
 
     async def queue_play(self, queue_id: str, item_id: str) -> bool:
         room, rows = self._queue(queue_id)
-        room.queue_index = self._index(rows, item_id)
-        self._set_current(room, rows[room.queue_index])
+        index = self._index(rows, item_id)
+        if index is None:
+            return False
+        room.queue_index = index
+        self._set_current(room, rows[index])
         return True
 
     async def queue_move(self, queue_id: str, item_id: str, shift: int) -> bool:
         room, rows = self._queue(queue_id)
         frm = self._index(rows, item_id)
+        if frm is None:
+            return False
         cur = room.queue_index or 0
         to = cur + 1 if shift == 0 else frm + shift
         if frm <= cur or not cur < to < len(rows):
@@ -407,7 +418,10 @@ class MockMA:
 
     async def queue_remove(self, queue_id: str, item_id: str) -> bool:
         room, rows = self._queue(queue_id)
-        del rows[self._index(rows, item_id)]
+        index = self._index(rows, item_id)
+        if index is None:
+            return False
+        del rows[index]
         room.queue_size = len(rows)
         self._updated(queue_id)
         return True
@@ -417,7 +431,7 @@ class MockMA:
         found = next((i for items in mock_library().values() for i in items if i.uri == uri), None)
         title = found.title if found else uri.rsplit("/", 1)[-1]
         self._next_id += 1
-        rows.insert((room.queue_index or 0) + 1, QueueRow(f"new{self._next_id}", title, "", 200, uri))
+        rows.insert((room.queue_index or 0) + 1, QueueRow(f"new{self._next_id}", title, "", MOCK_TRACK_S, uri))
         room.queue_size = len(rows)
         self._updated(queue_id)
         return True

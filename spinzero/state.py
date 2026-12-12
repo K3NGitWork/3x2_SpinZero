@@ -79,6 +79,11 @@ class Room:
     repeat: Repeat = "off"
 
     @property
+    def queue_key(self) -> str:
+        """The id of this room's queue (Music Assistant uses the player id when it names none)."""
+        return self.queue_id or self.player_id
+
+    @property
     def is_group(self) -> bool:
         return self.is_group_player or any(m != self.player_id for m in self.members)
 

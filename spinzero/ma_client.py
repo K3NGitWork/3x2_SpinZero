@@ -397,7 +397,7 @@ class MAService:
     def _queue_id(self, player_id: str) -> str:
         """The queue that plays in ``player_id`` (its leader's, when it is synced)."""
         room = self._state.queue_room(player_id)
-        return (room.queue_id or room.player_id) if room is not None else player_id
+        return room.queue_key if room is not None else player_id
 
     async def _call(self, name: str, *args: Any, **kwargs: Any) -> bool:
         """Send a command; a refused one is logged and toasted, never raised into the key handler."""
@@ -580,12 +580,14 @@ class MAService:
     # -- queue ---------------------------------------------------------------
 
     async def queue_items(self, queue_id: str, offset: int, limit: int) -> list[QueueRow]:
+        """``limit`` tracks of a queue from position ``offset`` (raises when not connected)."""
         if self._client is None:
             raise ConnectionError("not connected to Music Assistant")
         items = await self._client.player_queues.get_queue_items(queue_id, limit=limit, offset=offset)
         return [queue_row_from_ma(i) for i in items]
 
     async def queue_play(self, queue_id: str, item_id: str) -> bool:
+        """Play the queue from this track on."""
         return await self._call("player_queues.play_index", queue_id, item_id)
 
     async def queue_move(self, queue_id: str, item_id: str, shift: int) -> bool:
@@ -593,9 +595,11 @@ class MAService:
         return await self._call("player_queues.move_item", queue_id, item_id, shift)
 
     async def queue_remove(self, queue_id: str, item_id: str) -> bool:
+        """Take a track out (Music Assistant keeps played and buffered ones)."""
         return await self._call("player_queues.delete_item", queue_id, item_id)
 
     async def queue_add_next(self, queue_id: str, uri: str) -> bool:
+        """Put a track in after the current one (Undo after a remove)."""
         from music_assistant_models.enums import QueueOption
 
         return await self._call("player_queues.play_media", queue_id, uri, QueueOption.NEXT)
