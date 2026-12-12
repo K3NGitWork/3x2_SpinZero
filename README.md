@@ -23,6 +23,7 @@ Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Ro
 | hold 5 | move the music here (it becomes active) |
 | 7 / 8 | volume of the selected row (group volume on a group, the room's own volume on a member) |
 | Right / Left | open / close a group |
+| Fn+L / Fn+M | page up / down |
 | P, M | play/pause, mute the selected room |
 
 | Key | Library |
@@ -82,6 +83,8 @@ ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'
 ```
 
 Settings live in `~/.config/SpinZero/config.yaml` (see [config.example.yaml](config.example.yaml)).
+
+Pinned libraries: `sendspin` 9.1.x and `music-assistant-client` 1.10.0 (see `requirements.txt`). Not yet tested against a live Music Assistant server; the client checks the server's schema version and refuses one that is too old.
 
 ## Develop
 

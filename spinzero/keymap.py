@@ -276,11 +276,11 @@ HELP_PAGES: dict[str, tuple[HelpRows, HelpRows]] = {
     "now": (
         (("4 / 6", "PREV/NEXT"), ("5", "PLAY/PAUSE"), ("7 / 8", "VOLUME"), ("Z / C", "SEEK ±{seek} S"),
          ("M", "MUTE"), ("S", "SHUFFLE"), ("R", "REPEAT")),
-        (("3/9 TAB", "SCREENS"), ("FN+QWE", "MEDIA"), ("FN+ASD", "MUTE/VOL"), ("ESC", "QUIT"),
+        (("3/9 TAB", "SCREENS"), ("FN+QWE", "MEDIA"), ("CTRL+R", "LOG IN"), ("ESC", "QUIT"),
          ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),
     "library": (
-        (("4 / 6", "SELECT"), ("ENTER", "OPEN"), ("5", "PLAY NOW"), ("HOLD 5", "ADD TO QUEUE"),
+        (("4 / 6", "SELECT"), ("5 ENTER", "OPEN/PLAY"), ("HOLD 5", "ADD TO QUEUE"),
          ("N", "PLAY NEXT"), ("P", "PIN/UNPIN"), ("ESC ⌫", "BACK")),
         (("Z / C", "FILTER"), ("FN+L/M", "PAGE"), ("7 / 8", "VOLUME"), ("3/9 TAB", "SCREENS"),
          ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
@@ -294,8 +294,8 @@ HELP_PAGES: dict[str, tuple[HelpRows, HelpRows]] = {
     "rooms": (
         (("4 / 6", "SELECT"), ("5 ENTER", "MAKE ACTIVE"), ("HOLD 5", "MOVE HERE"), ("P", "PLAY/PAUSE"),
          ("7 / 8", "ROOM VOL"), ("M", "MUTE ROOM"), ("Z / C", "FOLD GROUP")),
-        (("3/9 TAB", "SCREENS"), ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"), ("/", "SEARCH"),
-         ("FN+H", "CLOSE")),
+        (("3/9 TAB", "SCREENS"), ("FN+L/M", "PAGE"), ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"),
+         ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),
     "sound": (
         (("4 / 6", "SELECT"), ("Z / C", "VALUE -/+"), ("5 0", "RESET ROW"), ("ENTER", "LOUDNESS"),

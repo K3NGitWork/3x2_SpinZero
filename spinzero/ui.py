@@ -52,6 +52,7 @@ TITLE_X, TITLE_W = 120, 192
 CONFIG_PATH_TEXT = "~/.config/SpinZero/config.yaml"
 ROOM_MAX_W, ROOM_MIN_W = 62, 46  # the active room's name in the status bar; it gives way a little to the title
 LABEL_X = 41  # after the five carousel dots
+DOTS_X, DOTS_Y, DOT_STEP = 8, 6, 6  # the carousel dots
 TOAST_X, TOAST_Y, TOAST_W, TOAST_H = 8, 110, 304, 22
 CRUMB_MAX_W = 92  # the current level in the breadcrumb
 LIST_TOP = 20  # list screens: 4 rows of ROW_H (28 px) and a peek of the next
@@ -130,26 +131,31 @@ class Renderer:
         frame = self._screen(s, wall, now)
         if s.help_open:
             self.animating = False  # the overlay hides what moves
+            if self._pairing_open(s) or s.login_open:
+                frame = Canvas().image  # their keys are not the screen's: no key bar under the help
             self._help(Canvas.wrap(frame), s, wall)
         else:
             self._toast(frame, s, now)
         return frame
 
+    @staticmethod
+    def _pairing_open(s: AppState) -> bool:
+        return s.ma_status == "pairing" and bool(s.pairing_code)
+
     def _screen(self, s: AppState, wall: time.struct_time, now: float) -> Image.Image:
         """The current screen, without toast or help."""
-        if s.view == "now" and not s.login_open and not (s.ma_status == "pairing" and s.pairing_code):
-            np = s.now_playing(now)
-            if np.title:
-                return self._now_playing_frame(s, np, wall, now)
         c = Canvas()
-        if s.ma_status == "pairing" and s.pairing_code:
+        if self._pairing_open(s):
             self._pairing(c, s, wall, now)
         elif s.login_open:
             self._login(c, s, wall, now)
         elif s.view != "now":
             self._list_screen(c, s, wall, now)
         else:
-            self._now_playing(c, s, s.now_playing(now), wall, now)
+            np = s.now_playing(now)
+            if np.title:
+                return self._now_playing_frame(s, np, wall, now)
+            self._now_playing(c, s, np, wall, now)
         return c.image
 
     def _now_playing_frame(self, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> Image.Image:
@@ -246,12 +252,7 @@ class Renderer:
         if search:
             self._search_field(c, s, left_end, now)
             return
-        x = 8
-        for i, view in enumerate(VIEWS):  # five dots: which screen of the carousel this is
-            if view == s.view:
-                c.rect(x + 6 * i, 6, 4, 4, FG)
-            else:
-                c.outline(x + 6 * i, 6, 4, 4, DIMMER)
+        self._carousel_dots(c, s)
         x = LABEL_X
         if trail is None or trail[0] is None:
             c.text(x, 0, ellipsize(trail[1] if trail else label, mono, left_end - x, 1), mono, DIM, line_height=16, spacing=1)
@@ -266,6 +267,15 @@ class Renderer:
             x = c.text(x, 0, ellipsize(parent, mono, parent_w), mono, DIM, line_height=16) + 4
             x = c.text(x, 0, "›", mono, DIMMER, line_height=16) + 4
         c.text(x, 0, ellipsize(current, mono, left_end - x), mono, FG, line_height=16)
+
+    @staticmethod
+    def _carousel_dots(c: Canvas, s: AppState) -> None:
+        """Five 4 px dots at the top left: which screen of the carousel this is."""
+        for i, view in enumerate(VIEWS):
+            if view == s.view:
+                c.rect(DOTS_X + DOT_STEP * i, DOTS_Y, 4, 4, FG)
+            else:
+                c.outline(DOTS_X + DOT_STEP * i, DOTS_Y, 4, 4, DIMMER)
 
     def _search_field(self, c: Canvas, s: AppState, right: float, now: float) -> None:
         """The search text field in place of the title: orange underline and cursor while typing."""
@@ -1214,15 +1224,11 @@ class Renderer:
 
     def _help(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
         """Fn+H: the keys of this screen, in two columns, over the screen (its key bar stays)."""
-        c.rect(0, 0, 320, KEY_BAR_TOP, BG)
+        c.rect(0, 0, r.WIDTH, KEY_BAR_TOP, BG)
         mono = font("mono", 12)
-        for i, view in enumerate(VIEWS):
-            if view == s.view:
-                c.rect(8 + 6 * i, 6, 4, 4, FG)
-            else:
-                c.outline(8 + 6 * i, 6, 4, 4, DIMMER)
+        self._carousel_dots(c, s)
         c.text(LABEL_X, 0, f"HELP · {VIEW_TITLES[s.view]}", mono, DIM, line_height=16, spacing=1)
-        c.text(312, 0, time.strftime("%H:%M", wall), mono, FG, line_height=16, anchor="r")
+        c.text(r.WIDTH - 8, 0, time.strftime("%H:%M", wall), mono, FG, line_height=16, anchor="r")
         for col, rows in enumerate(HELP_PAGES.get(s.view, HELP_PAGES["now"])):
             x = ROW_X + col * (HELP_COL_W + HELP_COL_GAP)
             for i, (keys, desc) in enumerate(rows):
