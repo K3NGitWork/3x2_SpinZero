@@ -823,7 +823,8 @@ class Renderer:
             self._placeholder_rows(c, list_top, height)
         elif page.error:
             hint = "SIGN IN AGAIN IN MUSIC ASSISTANT" if page.source.startswith("browse:") else "CHECK MUSIC ASSISTANT"
-            self._list_message(c, "cloud", RED, page.error, hint, [("ESC", "BACK"), ("3", VIEW_TITLES[view_step(s.view, -1)])])
+            keys = [("5", "TRY AGAIN"), ("ESC", "BACK")] if page.source != "search" else [("ESC", "BACK"), ("3", VIEW_TITLES[view_step(s.view, -1)])]
+            self._list_message(c, "cloud", RED, page.error, hint, keys)
         else:
             text = s.search_text.strip()
             if page.source == "search" and text:

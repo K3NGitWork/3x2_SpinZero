@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 PAGE = 50
 LOAD_AHEAD = 5  # load the next page when the selection is this close to the end
 SEARCH_DELAY_S = 0.3  # search after the last key
+LOAD_TIMEOUT_S = 15  # a list that takes longer is asked for again, once
 
 # media types that start playback when chosen, and those that open a list
 TRACK_TYPES = frozenset({"track", "radio", "podcast_episode", "audiobook"})
@@ -423,8 +424,11 @@ class LibraryScreen:
 
     async def _load_page(self, page: ListPage, gen: int, offset: int) -> None:
         try:
-            items, done = await self._remote.children(page.source, page.parent, offset, page.filter)
+            items, done = await self._fetch(page, offset)
             error = None
+        except TimeoutError:
+            logger.warning("Loading %s timed out twice (%d s each)", page.source, LOAD_TIMEOUT_S)
+            items, done, error = [], True, "NO ANSWER FROM MUSIC ASSISTANT"
         except Exception as exc:  # noqa: BLE001 - shown on the page
             logger.warning("Loading %s failed: %s", page.source, exc)
             name = page.parent.title.upper() if page.parent is not None else page.title.upper()
@@ -440,6 +444,26 @@ class LibraryScreen:
         page.done, page.error, page.loading = done, error, False
         self._state.touch()
 
+    async def _fetch(self, page: ListPage, offset: int) -> tuple[list[LibItem], bool]:
+        """One page from Music Assistant. A request that hangs (a sleeping disk spinning up,
+        a slow provider) is asked again once, then reported (5 tries again)."""
+        for attempt in (1, 2):
+            try:
+                return await asyncio.wait_for(self._remote.children(page.source, page.parent, offset, page.filter), LOAD_TIMEOUT_S)
+            except TimeoutError:
+                if attempt == 2:
+                    raise
+                logger.info("Loading %s took over %d s, asking again", page.source, LOAD_TIMEOUT_S)
+        raise AssertionError("unreachable")
+
+    def retry(self) -> bool:
+        """5 on a list that failed to load: load it again. False when there is nothing to retry."""
+        page = self.page
+        if page.items or page.loading or not page.error or page.source == "search":
+            return False
+        self._reload(page)
+        return True
+
     # -- actions on the selected row -------------------------------------------
 
     async def select(self) -> None:
@@ -447,6 +471,7 @@ class LibraryScreen:
         page = self.page
         item = page.selected_item()
         if item is None:
+            self.retry()
             return
         if item.kind == "action" and item.action == "search":
             self.open_search()
