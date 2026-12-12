@@ -52,7 +52,7 @@ If mDNS does not work on your network, set `sendspin.mode: connect` and `sendspi
 
 5. SpinZero also connects to the Music Assistant API (to act as a remote). It finds the server from the Sendspin connection, then shows a **Music Assistant login**: type your username and password (Tab or Enter moves between fields, Esc for later, Ctrl+R to show it again). Only a token is kept, in `~/.local/state/SpinZero/music_assistant.json`; the password is never saved. If the server isn't found within 15 s, the login asks for its address too.
 
-To skip the screen, set `music_assistant.token` (a Music Assistant access token: in the web UI, Settings > Users > ... > Access tokens > New token) or `music_assistant.username` and `password` in the config. The token can also come from the `SPINZERO_MA_TOKEN` environment variable; a value in the file wins. Playback never depends on this connection.
+To skip the screen, set `music_assistant.token` (a Music Assistant access token: open Music Assistant itself at `http://<server>:8095`, not the Home Assistant sidebar, then Settings > Users > ... > Access tokens > New token; a Home Assistant token is rejected) or `music_assistant.username` and `password` in the config. The token can also come from the `SPINZERO_MA_TOKEN` environment variable; a value in the file wins. Playback never depends on this connection.
 
 ## 4. Check it
 

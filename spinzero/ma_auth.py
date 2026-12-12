@@ -7,6 +7,7 @@ password is never written anywhere.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -62,3 +63,20 @@ class TokenStore:
         if login.token:
             login.token = ""
             self.save(login)
+
+
+def looks_like_home_assistant_token(token: str) -> bool:
+    """True for a JWT shaped like Home Assistant's long-lived tokens (``iss``, no ``sub``).
+
+    Music Assistant's own tokens name their user in ``sub``. Only the unsigned
+    payload is read, to explain a rejection; nothing is trusted from it.
+    """
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    payload = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+    except (ValueError, TypeError):
+        return False
+    return isinstance(claims, dict) and "iss" in claims and "sub" not in claims
