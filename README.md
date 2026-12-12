@@ -68,9 +68,10 @@ Sound settings are saved in Music Assistant, in the speaker's DSP chain (about 0
 | M, S, R | mute, shuffle, repeat |
 | Fn+H | help |
 | Ctrl+R | reconnect, show the Music Assistant login again |
-| Esc | quit (on other screens: back to Now Playing) |
+| Esc | back (on other screens: back to Now Playing) |
+| hold Esc | quit SpinZero, from any screen |
 
-Holding Esc goes back to the launcher, as in every CardputerZero app. Quitting stops playback.
+Hold Esc for about half a second to quit and go back to the launcher. Quitting stops playback. A short Esc never quits.
 
 ## Install
 
@@ -133,7 +134,7 @@ ssh pi@cardputerzero.local 'mkdir -p ~/.config/SpinZero && install -m 600 /usr/s
 
 **Or edit it on the device:** `ssh -t pi@cardputerzero.local nano ~/.config/SpinZero/config.yaml` (Ctrl+O saves, Ctrl+X quits).
 
-**Apply it:** SpinZero reads the file when it starts. Quit it (hold Esc, or Esc on Now Playing) and open it again from the launcher. If a value is wrong, SpinZero shows a CONFIG ERROR screen naming the field. Fix it and start again. To see what happened, read the log:
+**Apply it:** SpinZero reads the file when it starts. Quit it (hold Esc) and open it again from the launcher. If a value is wrong, SpinZero shows a CONFIG ERROR screen naming the field. Fix it and start again. To see what happened, read the log:
 
 ```sh
 ssh pi@cardputerzero.local 'tail -n 30 ~/.local/state/SpinZero/spinzero.log'

@@ -21,7 +21,7 @@ from . import __version__, splash
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .control import ActiveRoom
 from .display import Display, FramebufferDisplay, PygameDisplay
-from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
+from .input import ESC_HOLD, EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
 from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
@@ -267,6 +267,10 @@ class App:
                 self._key5_released()
             return
         self._last_input = time.monotonic()
+        if event.key == ESC_HOLD:  # Esc held: quit from anywhere, even a dimmed screen or a text field
+            logger.info("Esc held: quitting")
+            self.stop()
+            return
         if self.state.dimmed:
             # The first key only wakes the screen.
             self.state.update(dimmed=False)
@@ -408,7 +412,7 @@ class App:
                     elif s.view != "now":
                         s.update(view="now")
                     else:
-                        self.stop()
+                        s.show_toast("Hold Esc to quit")
                 case Action.PREV_SCREEN | Action.NEXT_SCREEN:
                     s.update(view=view_step(s.view, 1 if action is Action.NEXT_SCREEN else -1))
                 case _ if action in GO_VIEW:

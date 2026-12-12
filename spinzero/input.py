@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +21,8 @@ from .state import AppState
 logger = logging.getLogger(__name__)
 
 KEYBOARD_NAMES = ("tca8418c",)
-ESC_LONG_PRESS_S = 0.6  # held longer = the launcher's "go Home"; we do not quit then
+ESC_LONG_PRESS_S = 0.6  # Esc held this long quits SpinZero (back to the launcher)
+ESC_HOLD = "KEY_ESC_HOLD"  # the event sent once Esc has been held ESC_LONG_PRESS_S
 BATTERY_DIR = Path("/sys/class/power_supply/bq27220-0")
 NET_DIR = Path("/sys/class/net")
 
@@ -51,7 +51,7 @@ class EvdevKeyboard:
         self._device_path = device_path
         self._ctrl = False
         self._shift = False
-        self._esc_down_at: float | None = None
+        self._esc_hold: asyncio.TimerHandle | None = None  # Esc is down: fires ESC_HOLD unless released first
 
     @staticmethod
     def find_device() -> str | None:
@@ -89,6 +89,10 @@ class EvdevKeyboard:
                 logger.warning("Keyboard read failed (%s), reopening", exc)
                 await asyncio.sleep(1)
 
+    def _esc_held(self) -> None:
+        self._esc_hold = None  # the release that follows sends nothing
+        self._on_key(KeyEvent(ESC_HOLD))
+
     def _handle(self, name: str | list[str], value: int) -> None:
         if isinstance(name, list):  # some codes have several names
             name = name[0]
@@ -101,14 +105,14 @@ class EvdevKeyboard:
             self._shift = value != 0
             return
         if name == "KEY_ESC":
-            # Esc: act on release, and only for a short press (long press = launcher Home).
-            if value == 1:
-                self._esc_down_at = time.monotonic()
-            elif value == 0 and self._esc_down_at is not None:
-                held = time.monotonic() - self._esc_down_at
-                self._esc_down_at = None
-                if held < ESC_LONG_PRESS_S:
-                    self._on_key(KeyEvent("KEY_ESC"))
+            # A short press is Esc (back), sent on release; held ESC_LONG_PRESS_S it is ESC_HOLD (quit),
+            # sent at once so the user sees SpinZero close while still holding the key.
+            if value == 1 and self._esc_hold is None:
+                self._esc_hold = asyncio.get_running_loop().call_later(ESC_LONG_PRESS_S, self._esc_held)
+            elif value == 0 and self._esc_hold is not None:
+                self._esc_hold.cancel()
+                self._esc_hold = None
+                self._on_key(KeyEvent("KEY_ESC"))
             return
         if value == 1:
             self._on_key(KeyEvent(name, ctrl=self._ctrl, shift=self._shift))
