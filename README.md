@@ -1,10 +1,14 @@
 # SpinZero
 
-A Music Assistant speaker for the M5Stack CardputerZero.
+A Music Assistant speaker and pocket remote for the M5Stack CardputerZero.
 
-SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assistant can stream to it in sync with your other speakers. It shows the track, artwork, position and volume, and drives playback from the keyboard.
+SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assistant can stream to it in sync with your other speakers. Version 2 also makes it a remote for every Music Assistant room: pick a room, browse and search the library, edit the queue and set the sound, all from the keyboard. Home Assistant support (version 1) is gone.
 
-![Now Playing](docs/screenshots/03_now_playing.png)
+| | |
+| --- | --- |
+| ![Now Playing](docs/screenshots/03_now_playing.png) | ![Library](docs/screenshots/24_library_root.png) |
+| ![Queue](docs/screenshots/31_queue.png) | ![Rooms](docs/screenshots/22_rooms.png) |
+| ![Sound](docs/screenshots/35_sound.png) | ![Help](docs/screenshots/10_help_now.png) |
 
 ## Keys
 
@@ -74,7 +78,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md). In short, build on a computer and install 
 ```sh
 packaging/build_deb.sh
 scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:
-ssh pi@cardputerzero.local './install.sh spinzero_1.0.0_arm64.deb'
+ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'
 ```
 
 Settings live in `~/.config/SpinZero/config.yaml` (see [config.example.yaml](config.example.yaml)).

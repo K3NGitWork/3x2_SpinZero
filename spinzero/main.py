@@ -713,6 +713,13 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.sound.player_id, s.sound.settings, s.sound.problem = "kitchen", SoundSettings(), "locked"
     shot("37_sound_locked", s)
 
+    for name, view in (("38_help_library", "library"), ("39_help_queue", "queue"), ("40_help_rooms", "rooms"), ("41_help_sound", "sound")):
+        s = queue_base()
+        s.library_stack[:] = [root_page()]
+        s.sound.player_id, s.sound.settings = "kitchen", SoundSettings()
+        s.update(view=view, help_open=True, rooms_cursor="kitchen")
+        shot(name, s)
+
     s = base()
     s.update(view="queue", api_status="offline")
     shot("20_list_not_connected", s)

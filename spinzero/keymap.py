@@ -267,3 +267,40 @@ def key_char(key: str, *, shift: bool = False) -> str | None:
     if len(name) == 1 and name.isdigit():
         return _SHIFTED_DIGITS[name] if shift else name
     return None
+
+
+# The help overlay (Fn+H): one page per screen, two columns of (keys, what they do).
+# "{seek}" is the seek step in seconds.
+HelpRows = tuple[tuple[str, str], ...]
+HELP_PAGES: dict[str, tuple[HelpRows, HelpRows]] = {
+    "now": (
+        (("4 / 6", "PREV/NEXT"), ("5", "PLAY/PAUSE"), ("7 / 8", "VOLUME"), ("Z / C", "SEEK ±{seek} S"),
+         ("M", "MUTE"), ("S", "SHUFFLE"), ("R", "REPEAT")),
+        (("3/9 TAB", "SCREENS"), ("FN+QWE", "MEDIA"), ("FN+ASD", "MUTE/VOL"), ("ESC", "QUIT"),
+         ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
+    ),
+    "library": (
+        (("4 / 6", "SELECT"), ("ENTER", "OPEN"), ("5", "PLAY NOW"), ("HOLD 5", "ADD TO QUEUE"),
+         ("N", "PLAY NEXT"), ("P", "PIN/UNPIN"), ("ESC ⌫", "BACK")),
+        (("Z / C", "FILTER"), ("FN+L/M", "PAGE"), ("7 / 8", "VOLUME"), ("3/9 TAB", "SCREENS"),
+         ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
+    ),
+    "queue": (
+        (("4 / 6", "SELECT"), ("5 ENTER", "START HERE"), ("HOLD 5", "PICK UP"), ("· 4 / 6", "MOVE IT"),
+         ("· 5", "DROP"), ("· ESC", "CANCEL"), ("⌫", "REMOVE")),
+        (("N", "PLAY NEXT"), ("U", "UNDO"), ("7 / 8", "VOLUME"), ("FN+L/M", "PAGE"),
+         ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"), ("FN+H", "CLOSE")),
+    ),
+    "rooms": (
+        (("4 / 6", "SELECT"), ("5 ENTER", "MAKE ACTIVE"), ("HOLD 5", "MOVE HERE"), ("P", "PLAY/PAUSE"),
+         ("7 / 8", "ROOM VOL"), ("M", "MUTE ROOM"), ("Z / C", "FOLD GROUP")),
+        (("3/9 TAB", "SCREENS"), ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"), ("/", "SEARCH"),
+         ("FN+H", "CLOSE")),
+    ),
+    "sound": (
+        (("4 / 6", "SELECT"), ("Z / C", "VALUE -/+"), ("5 0", "RESET ROW"), ("ENTER", "LOUDNESS"),
+         ("7 / 8", "VOLUME")),
+        (("3/9 TAB", "SCREENS"), ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"), ("/", "SEARCH"),
+         ("FN+H", "CLOSE")),
+    ),
+}

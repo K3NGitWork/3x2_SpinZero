@@ -14,9 +14,9 @@ SpinZero ships as a Debian package that puts it in the CardputerZero launcher. I
 Build the package on a computer, not on the device: fetching the dependencies needs more memory than the CardputerZero has free, and it runs out and reboots. `packaging/build_deb.sh` downloads prebuilt aarch64 wheels, so it runs on any Linux machine with Python 3 and `dpkg-deb` (on macOS: `brew install dpkg`, or use a Debian container):
 
 ```sh
-packaging/build_deb.sh                       # -> dist/spinzero_1.0.0_arm64.deb
-scp dist/spinzero_1.0.0_arm64.deb install.sh pi@cardputerzero.local:
-ssh pi@cardputerzero.local './install.sh spinzero_1.0.0_arm64.deb'
+packaging/build_deb.sh                       # -> dist/spinzero_2.0.0_arm64.deb
+scp dist/spinzero_2.0.0_arm64.deb install.sh pi@cardputerzero.local:
+ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'
 ```
 
 `install.sh` installs the `.deb` with apt (which pulls `python3-evdev`, `python3-yaml`, `libportaudio2` and the fonts) and creates your config. The package itself adds the device user (`pi`) to the `input`, `video` and `audio` groups, so an install from the CardputerZero AppStore gets them too. If it added you to a group, restart the CardputerZero once. Use your own username and host in place of `pi@cardputerzero.local`.
@@ -81,3 +81,7 @@ The build has only run in a cloud container so far. These need a check on a real
 - That the launcher hands over the framebuffer and keyboard cleanly, and takes them back on exit.
 - Audio through PipeWire to the ES8389 at low latency, and multi-room sync.
 - Group permissions on the stock image (`input`, `video`, backlight writes).
+- The Music Assistant API against a real server: `music-assistant-client` 1.10.0 is pinned and has not yet been tried against a live server, so check login, rooms, library, queue edits and sound with your server version.
+- Sound: whether a non-admin Music Assistant account may change DSP settings (otherwise the screen shows "Needs a Music Assistant admin account"), and how long the stream drops out when a setting is saved.
+- Long queues and libraries (a 1,000-track playlist) on the CardputerZero's CPU.
+- Titles in Japanese, Chinese or Korean: the app draws with DejaVu Sans, which has no CJK glyphs, so such titles show boxes until a CJK font fallback is added.

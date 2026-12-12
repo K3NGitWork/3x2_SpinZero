@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from PIL import Image
 
 from . import render as r
+from .keymap import HELP_PAGES
 from .library import (
     FILTER_LABELS,
     FILTERS,
@@ -73,6 +74,7 @@ MOVING_BG = (0x22, 0x22, 0x22)  # a picked-up Queue track
 QUEUE_EMPTY_TOP, QUEUE_EMPTY_KEYS_GAP = 46, 38  # the empty Queue: icon centre, second line to the key caps
 LEVEL_BARS = (8, 13, 5)  # heights of the orange bars in the current track's cell
 HEAD_ICON_GAP = 6  # between the shuffle and repeat icons
+HELP_COL_W, HELP_COL_GAP, HELP_KEY_W, HELP_ROW_H = 146, 12, 58, 15  # the help overlay's two columns
 SOUND_LABEL_W = 72  # Sound: the row name, then the slider
 SLIDER_X, SLIDER_W = ROW_X + 6 + SOUND_LABEL_W + 10, 121  # centred on 0; ticks at the quarters
 SLIDER_PX = 6  # per dB (bass, treble) or per balance step
@@ -125,23 +127,29 @@ class Renderer:
         now = time.monotonic() if now is None else now
         wall = time.localtime() if wall is None else wall
         self.animating = False
-        c = Canvas()
+        frame = self._screen(s, wall, now)
         if s.help_open:
-            self._help(c, s, wall)
-        elif s.ma_status == "pairing" and s.pairing_code:
+            self.animating = False  # the overlay hides what moves
+            self._help(Canvas.wrap(frame), s, wall)
+        else:
+            self._toast(frame, s, now)
+        return frame
+
+    def _screen(self, s: AppState, wall: time.struct_time, now: float) -> Image.Image:
+        """The current screen, without toast or help."""
+        if s.view == "now" and not s.login_open and not (s.ma_status == "pairing" and s.pairing_code):
+            np = s.now_playing(now)
+            if np.title:
+                return self._now_playing_frame(s, np, wall, now)
+        c = Canvas()
+        if s.ma_status == "pairing" and s.pairing_code:
             self._pairing(c, s, wall, now)
         elif s.login_open:
             self._login(c, s, wall, now)
         elif s.view != "now":
             self._list_screen(c, s, wall, now)
         else:
-            np = s.now_playing(now)
-            if np.title:
-                frame = self._now_playing_frame(s, np, wall, now)
-                self._toast(frame, s, now)
-                return frame
-            self._now_playing(c, s, np, wall, now)
-        self._toast(c.image, s, now)
+            self._now_playing(c, s, s.now_playing(now), wall, now)
         return c.image
 
     def _now_playing_frame(self, s: AppState, np: NowPlaying, wall: time.struct_time, now: float) -> Image.Image:
@@ -1205,28 +1213,35 @@ class Renderer:
     # -- Help ----------------------------------------------------------------
 
     def _help(self, c: Canvas, s: AppState, wall: time.struct_time) -> None:
-        self._status_simple(c, "HELP · NOW PLAYING", wall, icons=False)
-        left = [
-            ("3 / 9", FG, "SCREENS"), ("4 / 6", BLUE, "PREV/NEXT"), ("5", ORANGE, "PLAY/PAUSE"),
-            ("7 / 8", GREEN, "VOLUME"), ("M", FG, "MUTE"), ("Z / C", FG, f"SEEK ±{self._seek_step_s} S"),
-            ("S", FG, "SHUFFLE"), ("R", FG, "REPEAT"),
-        ]
-        right = [
-            ("FN+1-5", FG, "GO TO SCREEN"), ("/", FG, "SEARCH"), ("FN+Q", FG, "PLAY/PAUSE"),
-            ("FN+W/E", FG, "PREV/NEXT"), ("CTRL+R", FG, "RETRY/LOGIN"), ("ESC", FG, "QUIT"),
-            ("HOLD ESC", FG, "LAUNCHER"), ("FN+H", ORANGE, "CLOSE"),
-        ]
+        """Fn+H: the keys of this screen, in two columns, over the screen (its key bar stays)."""
+        c.rect(0, 0, 320, KEY_BAR_TOP, BG)
         mono = font("mono", 12)
-        for col, rows in enumerate((left, right)):
-            x = 8 + col * (146 + 12)
-            for i, (key, kc, desc) in enumerate(rows):
-                y = 24 + i * 15
-                if key == "4 / 6":
-                    nx = c.text(x, y, "4", mono, BLUE, line_height=15)
-                    c.text(nx, y, " / 6", mono, FG, line_height=15)
-                else:
-                    c.text(x, y, key, mono, kc, line_height=15)
-                c.text(x + 66, y, desc, mono, FG if key == "FN+H" else DIM, line_height=15)
+        for i, view in enumerate(VIEWS):
+            if view == s.view:
+                c.rect(8 + 6 * i, 6, 4, 4, FG)
+            else:
+                c.outline(8 + 6 * i, 6, 4, 4, DIMMER)
+        c.text(LABEL_X, 0, f"HELP · {VIEW_TITLES[s.view]}", mono, DIM, line_height=16, spacing=1)
+        c.text(312, 0, time.strftime("%H:%M", wall), mono, FG, line_height=16, anchor="r")
+        for col, rows in enumerate(HELP_PAGES.get(s.view, HELP_PAGES["now"])):
+            x = ROW_X + col * (HELP_COL_W + HELP_COL_GAP)
+            for i, (keys, desc) in enumerate(rows):
+                y = LIST_TOP + i * HELP_ROW_H
+                kx = x
+                for part, color in self._help_keys(keys):
+                    kx = c.text(kx, y, part, mono, color, line_height=HELP_ROW_H)
+                c.text(x + HELP_KEY_W, y, desc.format(seek=self._seek_step_s), mono, DIM, line_height=HELP_ROW_H)
+
+    @staticmethod
+    def _help_keys(keys: str) -> list[tuple[str, Color]]:
+        """The keys in the colours of the key bar: 4 blue, 5 (and holding it) orange, 7 / 8 green, Fn+H orange."""
+        if keys.startswith("4 / 6"):
+            return [("4", BLUE), (keys[1:], FG)]
+        if keys.startswith("7 / 8"):
+            return [(keys, GREEN)]
+        if keys.startswith(("5", "HOLD 5", "· 5", "FN+H")):
+            return [(keys, ORANGE)]
+        return [(keys, FG)]
 
 
 class UI:
