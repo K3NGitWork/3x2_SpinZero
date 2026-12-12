@@ -67,6 +67,10 @@ class Action(Enum):
     LEVEL_UP = "level_up"  # Backspace: one level up
     FILTER_PREV = "filter_prev"
     FILTER_NEXT = "filter_next"
+    # Queue
+    PICK_UP = "pick_up"
+    REMOVE = "remove"
+    UNDO = "undo"
 
 
 GO_VIEW: dict[Action, str] = {
@@ -125,7 +129,7 @@ NOW_PLAYING: dict[str, Action] = {
     "KEY_X": Action.VOL_DOWN,
 }
 
-# Every list screen (Rooms, Library, Queue, Sound). Screen-specific keys join in later steps.
+# Every list screen (Rooms, Library, Queue, Sound). Each screen adds its own keys.
 LIST: dict[str, Action] = {
     "KEY_4": Action.SELECT_UP,
     "KEY_6": Action.SELECT_DOWN,
@@ -168,17 +172,25 @@ LIBRARY: dict[str, Action] = {
     "KEY_C": Action.FILTER_NEXT,
 }
 
+# Queue: 5 / Enter play from the selected track (or drop a picked-up one); hold 5 picks it up.
+QUEUE: dict[str, Action] = {
+    **LIST,
+    "KEY_N": Action.PLAY_NEXT,
+    "KEY_BACKSPACE": Action.REMOVE,
+    "KEY_DELETE": Action.REMOVE,
+    "KEY_U": Action.UNDO,
+}
+
 SCREENS: dict[str, dict[str, Action]] = {
     "now": NOW_PLAYING,
     "rooms": ROOMS,
     "library": LIBRARY,
-    "queue": LIST,
+    "queue": QUEUE,
     "sound": LIST,
 }
 
 # Screens where holding 5 does something (the key bar shows an orange badge on 5).
-# Queue (pick up) joins in step 6.
-HOLD: dict[str, Action] = {"rooms": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE}
+HOLD: dict[str, Action] = {"rooms": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE, "queue": Action.PICK_UP}
 
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {

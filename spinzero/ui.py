@@ -29,9 +29,10 @@ from .library import (
     pinned_subtitle,
     root_page,
 )
+from .queue import QueueList, QueueRow
 from .render import BG, BLUE, DIM, DIMMER, FG, GREEN, GRID, ORANGE, RED, REPEAT_OFF, RING, SELECTED, WARM, Canvas, Color, ellipsize, font
 from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
-from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, format_time, view_step
+from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, Room, format_time, view_step
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,9 @@ SEARCH_MIN_W = 120  # the search field in the status bar
 CRUMB_PARENT_MIN_W = 30  # the level above in the breadcrumb, before it is dropped
 MESSAGE_TOP = 50  # empty and error states: icon centre
 TOAST_TEXT_X = TOAST_X + 21  # after the orange / red square
+QUEUE_HEAD_Y = 18  # the Queue's line above the list: position, time left, shuffle / repeat
+QUEUE_TOP, QUEUE_H = 34, 102  # the Queue's list: three rows and a peek of the fourth
+MOVING_BG = (0x22, 0x22, 0x22)  # a picked-up Queue track
 # loading placeholder bars: title and subtitle widths, by row
 PLACEHOLDER_TITLE_W, PLACEHOLDER_SUB_W = (150, 110, 170), (90, 70, 110)
 
@@ -367,6 +371,15 @@ class Renderer:
         c.rect(TOAST_X + 8, TOAST_Y + 8, 6, 6, RED if s.toast_problem else ORANGE)
         head, _, tail = text.upper().partition(" · ")
         x, end = TOAST_TEXT_X, TOAST_X + TOAST_W - 8
+        if s.toast_key is not None:  # [U] UNDO, right-aligned
+            key, word = s.toast_key
+            end -= c.text_width(word, mono, 0.5)
+            c.text(end, TOAST_Y + 4, word, mono, BG, line_height=14, spacing=0.5)
+            w = c.text_width(key, mono, 0.5) + 6
+            end -= 4 + w
+            c.outline(end, TOAST_Y + 4, w, 14, BG)
+            c.text(end + 3, TOAST_Y + 3, key, mono, BG, line_height=15, spacing=0.5)
+            end -= 10
         x = c.text(x, TOAST_Y + 4, ellipsize(head, mono, end - x, 0.5), mono, BG, line_height=14, spacing=0.5)
         if tail and x + 20 < end:
             c.text(x + 6, TOAST_Y + 4, ellipsize(f"· {tail}", mono, end - x - 6, 0.5), mono, DIMMER, line_height=14, spacing=0.5)
@@ -614,6 +627,8 @@ class Renderer:
         elif library:
             self._library(c, s, page, now)
             key5 = self._library_key5(s, page)
+        elif s.view == "queue":
+            key5 = self._queue(c, s, now)
         else:
             c.text(160, 54, "COMING SOON", mono, DIM, line_height=15, spacing=1, anchor="m")
         off = key5 is None
@@ -794,10 +809,13 @@ class Renderer:
             c.rect(ROW_TEXT_X, y + 7, PLACEHOLDER_TITLE_W[i % 3], 8, RING)
             c.rect(ROW_TEXT_X, y + 19, PLACEHOLDER_SUB_W[i % 3], 6, SELECTED)
 
-    def _list_message(self, c: Canvas, icon: str | None, color: Color, line1: str, line2: str, keys: list[tuple[str, str]]) -> None:
-        """Empty and error states: an icon, two lines, and the keys that help."""
+    def _list_message(
+        self, c: Canvas, icon: str | None, color: Color, line1: str, line2: str, keys: list[tuple[str, str]],
+        *, top: int = MESSAGE_TOP, keys_gap: int = 46,
+    ) -> None:
+        """Empty and error states: an icon (centred on ``top``), two lines, and the keys that help."""
         mono = font("mono", 12)
-        y = MESSAGE_TOP
+        y = top
         if icon is not None:
             c.icon(icon, 24, color, 160, y)
         y += 20
@@ -805,7 +823,7 @@ class Renderer:
         if line2:
             c.text(160, y + 15, ellipsize(line2, mono, 296, 1), mono, DIM, line_height=15, spacing=1, anchor="m")
         if keys:
-            self._key_caps(c, 160, y + 46, keys)
+            self._key_caps(c, 160, y + keys_gap, keys)
 
     def _key_caps(self, c: Canvas, cx: float, y: float, keys: list[tuple[str, str]]) -> None:
         """``[ESC] CLEAR   [Z/C] FILTER``: boxed keys, dim words, centred on ``cx``."""
@@ -878,6 +896,117 @@ class Renderer:
             c.text(text_x, title_y, ellipsize(item.title, title_font, width), title_font, title_col, line_height=15)
         if subtitle:
             c.text(text_x, y + 14, ellipsize(subtitle, sans, width), sans, DIM, line_height=13)
+
+    # -- Queue ----------------------------------------------------------------
+
+    def _queue(self, c: Canvas, s: AppState, now: float) -> tuple[str, str | None] | None:
+        """The active room's queue: played tracks dimmed, the current one warm, what comes next.
+
+        Returns key 5's icon and hold badge (None: 4, 5 and 6 do nothing).
+        """
+        q = s.queue
+        room = s.queue_room(s.active_id)
+        cur = room.queue_index if room is not None else None
+        if not q.rows:
+            if q.queue_id is None:
+                self._list_message(c, None, DIMMER, f"{s.player_name.upper()} IS NOT IN MUSIC ASSISTANT YET", "", [])
+            elif q.loading or not (q.done or q.error):
+                self._placeholder_rows(c, QUEUE_TOP, QUEUE_H)
+            elif q.error:
+                self._list_message(c, "cloud", RED, q.error, "CHECK MUSIC ASSISTANT", [("ESC", "BACK")])
+            else:
+                self._list_message(c, "queue_empty", DIMMER, "QUEUE EMPTY", "PICK SOMETHING TO PLAY",
+                                   [("FN+1", "LIBRARY"), ("/", "SEARCH")], top=46, keys_gap=38)
+            return None
+        self._queue_head(c, q, room, cur, now)
+        y = QUEUE_TOP
+        for index in range(q.top, q.end):
+            if y >= QUEUE_TOP + QUEUE_H:
+                break
+            row = q.row(index)
+            assert row is not None
+            self._queue_row(c, row, y, index, cur, moving=q.moving and index == q.selected, selected=index == q.selected, now=now)
+            y += ROW_H
+        c.rect(0, QUEUE_TOP + QUEUE_H, SCROLL_X, SCREEN_H - QUEUE_TOP - QUEUE_H, BG)  # the fourth row only peeks in
+        total = max(q.end, room.queue_size if room is not None else 0)
+        self._scroll_mark(c, QUEUE_TOP, QUEUE_H - 4, q.top / total, min(1.0, QUEUE_H / ROW_H / total))
+        if q.moving:
+            return ("check", None)
+        return ("play", "move" if cur is None or q.selected > cur else None)
+
+    def _queue_head(self, c: Canvas, q: QueueList, room: Room | None, cur: int | None, now: float) -> None:
+        """``12 OF 48   2:41:07 LEFT`` and shuffle / repeat; while moving: ``MOVING [5] DROP [ESC] CANCEL``."""
+        mono = font("mono", 12)
+        x, y = ROW_X + 6, QUEUE_HEAD_Y
+        if q.moving:
+            x = c.text(x, y, "MOVING", mono, ORANGE, line_height=14, spacing=1) + 10
+            for key, word, border in (("5", "DROP", ORANGE), ("ESC", "CANCEL", DIMMER)):
+                w = c.text_width(key, mono, 1) + 6
+                c.outline(round(x), y, w, 13, border)
+                c.text(x + 3, y - 1, key, mono, ORANGE if border == ORANGE else FG, line_height=15, spacing=1)
+                x = c.text(x + w + 4, y, word, mono, DIM, line_height=14, spacing=1) + 10
+            return
+        total = max(q.end, room.queue_size if room is not None else 0)
+        if cur is None:
+            c.text(x, y, f"{total} TRACKS", mono, FG, line_height=14, spacing=1)
+        else:
+            x = c.text(x, y, f"{cur + 1} OF {total}", mono, FG, line_height=14, spacing=1) + 10
+            left, exact = q.remaining_ms(cur, room.position_ms(now) if room is not None else 0)
+            if left:
+                c.text(x, y, f"{format_time(left)}{'' if exact else '+'} LEFT", mono, DIM, line_height=14, spacing=1)
+        shuffle, repeat = (room.shuffle, room.repeat) if room is not None else (False, "off")
+        right = ROW_X + ROW_W - 2
+        c.icon("shuffle", 11, FG if shuffle else REPEAT_OFF, right - 11 - 6 - 5.5, y + 7)
+        c.icon("repeat", 11, FG if repeat != "off" else REPEAT_OFF, right - 5.5, y + 7)
+        if repeat == "one":
+            c.rect(right - 2, y + 11, 2, 2, ORANGE)
+
+    def _queue_row(self, c: Canvas, row: QueueRow, y: int, index: int, cur: int | None, *,
+                   moving: bool, selected: bool, now: float) -> None:
+        mono, sans = font("mono", 12), font("sans", 12)
+        played = cur is not None and index < cur
+        current = index == cur
+        x, right = ROW_X, ROW_X + ROW_W - 6
+        title_col, sub_col, end_col = FG, DIM, DIM
+        if moving:  # lifted: inset, on grey, outlined in orange
+            x = ROW_X + 6
+            c.rect(x, y, ROW_W - 4, ROW_H, MOVING_BG)
+            c.outline(x, y, ROW_W - 4, ROW_H, ORANGE)
+            right = x + ROW_W - 4 - 6
+        elif current:
+            c.rect(ROW_X, y, ROW_W, ROW_H, WARM)
+            title_col = end_col = ORANGE
+        elif played:
+            title_col = sub_col = end_col = DIMMER
+        if selected and not moving:
+            self._brackets(c, ROW_X, y, ROW_W, ROW_H)
+        cell_x = x + 6
+        c.outline(cell_x, y + 2, CELL_PX, CELL_PX, RING if played else GRID)
+        if moving:
+            c.icon("move", 14, ORANGE, cell_x + CELL_PX / 2, y + ROW_H / 2)
+        elif current:
+            for i, h in enumerate((8, 13, 5)):  # level bars
+                c.rect(cell_x + 6 + 5 * i, y + 2 + CELL_PX - 6 - h, 3, h, ORANGE)
+        else:
+            c.icon("played" if played else "lines", 12, DIMMER if played else DIM, cell_x + CELL_PX / 2, y + ROW_H / 2)
+        if row.duration_s:
+            duration = format_time(row.duration_s * 1000)
+            c.text(right, y + 7, duration, mono, end_col, line_height=14, anchor="r")
+            right -= c.text_width(duration, mono) + 8
+        text_x = cell_x + CELL_PX + 8
+        width = right - text_x
+        title_y = y + (1 if row.subtitle else 7)
+        if selected:  # a long title scrolls on the selected row
+            a = self._anim
+            if row.title != a.row_title:
+                a.row_title, a.row_since = row.title, now
+            offset = self._marquee(c.text_width(row.title, sans) - width, now - a.row_since)
+            bg = MOVING_BG if moving else (WARM if current else BG)
+            c.text_clipped(text_x, title_y, width, row.title, sans, title_col, line_height=15, offset=offset, background=bg)
+        else:
+            c.text(text_x, title_y, ellipsize(row.title, sans, width), sans, title_col, line_height=15)
+        if row.subtitle:
+            c.text(text_x, y + 14, ellipsize(row.subtitle, sans, width), sans, sub_col, line_height=13)
 
     # -- Pairing -------------------------------------------------------------
 

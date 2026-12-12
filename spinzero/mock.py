@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 
 from PIL import Image, ImageDraw
 
 from .library import FILTERS, LibItem, album_actions, all_tracks_row
+from .queue import QueueRow
 from .state import ART_PX, COVER_PX, AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -136,9 +138,10 @@ def mock_rooms() -> dict[str, Room]:
     now = time.monotonic()
     title, artist, _album, duration, _colors = TRACKS[1]
     rooms = [
-        Room(MOCK_SELF_ID, "SpinZero", volume=60),
+        Room(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS)),
         Room("kitchen", "Kitchen", playback="playing", volume=35, queue_id="kitchen", title=title, artist=artist,
-             image_url="mock://1", duration_ms=duration, elapsed_ms=95_000, elapsed_at=now, shuffle=True),
+             image_url="mock://1", duration_ms=duration, elapsed_ms=95_000, elapsed_at=now, shuffle=True,
+             queue_index=KITCHEN_CURRENT, queue_size=KITCHEN_QUEUE_LEN),
         Room("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
              title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now),
         Room("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
@@ -146,6 +149,30 @@ def mock_rooms() -> dict[str, Room]:
         Room("office", "Office", available=False),
     ]
     return {r.player_id: r for r in rooms}
+
+
+# The kitchen's queue: 48 tracks, the 12th plays (TRACKS[1], what the kitchen shows on Now Playing).
+QUEUE_TITLES = (
+    ("Ferry at Six", "Aino Vesala", 252), (TRACKS[1][0], TRACKS[1][1], TRACKS[1][3] // 1000),
+    ("Driftwood Hours (Reprise)", "The Marlow Set", 321), ("Low Sun Over Lagos", "Okoro Sunline", 362),
+    ("Tidewater", "Tessa Marlow", 214), ("Glass Coast", "Aino Vesala", 237), ("Night Ferry", "Hollow Pines", 298),
+    ("Kettle", "Tessa Marlow", 185),
+)
+KITCHEN_QUEUE_LEN = 48
+KITCHEN_CURRENT = 11
+
+
+def mock_queue(player_id: str) -> list[QueueRow]:
+    """A mock room's queue: the kitchen's long one, or this device's three tracks."""
+    if player_id == MOCK_SELF_ID:
+        return [QueueRow(f"self-{i}", t[0], t[1], t[3] // 1000, f"mock://track/{t[0]}") for i, t in enumerate(TRACKS)]
+    if player_id != "kitchen":
+        return []
+    rows = []
+    for i in range(KITCHEN_QUEUE_LEN):  # QUEUE_TITLES[1] lands on the current track
+        title, artist, seconds = QUEUE_TITLES[(i - KITCHEN_CURRENT + 1) % len(QUEUE_TITLES)]
+        rows.append(QueueRow(f"k{i}", title, artist, seconds, f"mock://track/{title}"))
+    return rows
 
 
 def load_mock_covers(state: AppState) -> None:
@@ -187,6 +214,15 @@ class MockMA:
         self._state = state
         self._delay = startup_delay_s
         self._wake = asyncio.Event()
+        self._queues = {pid: mock_queue(pid) for pid in (MOCK_SELF_ID, "kitchen")}
+        self._next_id = 0
+        self.on_update: Callable[[str | None], None] | None = None
+
+    def _updated(self, queue_id: str | None = None) -> None:
+        """Like Music Assistant's events: the rooms (None) or one queue's tracks changed."""
+        self._state.touch()
+        if self.on_update is not None:
+            self.on_update(queue_id)
 
     async def run(self) -> None:
         s = self._state
@@ -195,6 +231,7 @@ class MockMA:
         load_mock_covers(s)
         s.rooms = mock_rooms()
         s.update(api_status="connected", api_error=None)
+        self._updated()
         while True:
             await self._wake.wait()
             self._wake.clear()
@@ -223,6 +260,11 @@ class MockMA:
 
     async def _skip(self, player_id: str, step: int) -> None:
         room = self._room(player_id)
+        rows = self._queues.get(player_id)
+        if rows and room.queue_index is not None:
+            room.queue_index = max(0, min(len(rows) - 1, room.queue_index + step))
+            self._set_current(room, rows[room.queue_index])
+            return
         index = next((i for i, t in enumerate(TRACKS) if t[0] == room.title), -1)
         title, artist, _album, duration, _colors = TRACKS[(index + step) % len(TRACKS)]
         room.title, room.artist, room.duration_ms = title, artist, duration
@@ -326,6 +368,58 @@ class MockMA:
             room.image_url, room.playback = item.image_url, "playing"
             room.elapsed_ms, room.elapsed_at, room.duration_ms = 0, time.monotonic(), 200_000
             self._state.touch()
+        return True
+
+    # -- queue -------------------------------------------------------------------
+
+    def _set_current(self, room: Room, row: QueueRow) -> None:
+        room.title, room.artist, room.duration_ms = row.title, row.subtitle, row.duration_s * 1000
+        room.elapsed_ms, room.elapsed_at, room.playback = 0, time.monotonic(), "playing"
+        self._updated()
+
+    def _queue(self, queue_id: str) -> tuple[Room, list[QueueRow]]:
+        return self._room(queue_id), self._queues.setdefault(queue_id, [])
+
+    def _index(self, rows: list[QueueRow], item_id: str) -> int:
+        return next(i for i, r in enumerate(rows) if r.item_id == item_id)
+
+    async def queue_items(self, queue_id: str, offset: int, limit: int) -> list[QueueRow]:
+        await asyncio.sleep(0.05)
+        return self._queues.get(queue_id, [])[offset : offset + limit]
+
+    async def queue_play(self, queue_id: str, item_id: str) -> bool:
+        room, rows = self._queue(queue_id)
+        room.queue_index = self._index(rows, item_id)
+        self._set_current(room, rows[room.queue_index])
+        return True
+
+    async def queue_move(self, queue_id: str, item_id: str, shift: int) -> bool:
+        room, rows = self._queue(queue_id)
+        frm = self._index(rows, item_id)
+        cur = room.queue_index or 0
+        to = cur + 1 if shift == 0 else frm + shift
+        if frm <= cur or not cur < to < len(rows):
+            self._state.show_toast("Music Assistant refused that", problem=True)
+            return False
+        rows.insert(to, rows.pop(frm))
+        self._updated(queue_id)
+        return True
+
+    async def queue_remove(self, queue_id: str, item_id: str) -> bool:
+        room, rows = self._queue(queue_id)
+        del rows[self._index(rows, item_id)]
+        room.queue_size = len(rows)
+        self._updated(queue_id)
+        return True
+
+    async def queue_add_next(self, queue_id: str, uri: str) -> bool:
+        room, rows = self._queue(queue_id)
+        found = next((i for items in mock_library().values() for i in items if i.uri == uri), None)
+        title = found.title if found else uri.rsplit("/", 1)[-1]
+        self._next_id += 1
+        rows.insert((room.queue_index or 0) + 1, QueueRow(f"new{self._next_id}", title, "", 200, uri))
+        room.queue_size = len(rows)
+        self._updated(queue_id)
         return True
 
     async def seek(self, player_id: str, position_ms: int) -> None:

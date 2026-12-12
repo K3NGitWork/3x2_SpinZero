@@ -2,8 +2,8 @@
 
 Sendspin makes SpinZero a speaker; this connection makes it a remote: it keeps
 ``AppState.rooms`` in step with every Music Assistant player and sends
-transport and volume commands to rooms other than this one (library, queues
-and sound settings build on it later). It runs beside the Sendspin
+transport and volume commands to rooms other than this one, and serves the
+Library and Queue screens (sound settings build on it later). It runs beside the Sendspin
 client in the same event loop. Playback on this device never depends on it:
 when the API is down, Sendspin keeps playing.
 
@@ -32,6 +32,7 @@ from PIL import Image, UnidentifiedImageError
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
 from .library import FILTERS, PAGE, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore
+from .queue import QueueRow
 from .state import AppState, Room
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,8 @@ class MAService:
         self._login_request: tuple[str, str, str] | None = None
         self._connected = False
         self._base_url = ""  # the server URL in use, for relative image paths
+        # Told about every update: None after the rooms changed, a queue id when that queue's tracks changed.
+        self.on_update: Callable[[str | None], None] | None = None
 
     # -- lifecycle -------------------------------------------------------
 
@@ -274,6 +277,7 @@ class MAService:
             unsubscribe = [
                 client.subscribe(self._on_change, (EventType.PLAYER_ADDED, EventType.PLAYER_UPDATED, EventType.PLAYER_REMOVED)),
                 client.subscribe(self._on_change, (EventType.QUEUE_ADDED, EventType.QUEUE_UPDATED, EventType.QUEUE_TIME_UPDATED)),
+                client.subscribe(self._on_queue_items, EventType.QUEUE_ITEMS_UPDATED),
             ]
             self._state.update(api_status="connected", api_error=None)
             self._sync_rooms()
@@ -317,6 +321,10 @@ class MAService:
     def _on_change(self, _event: Any) -> None:
         self._sync_rooms()
 
+    def _on_queue_items(self, event: Any) -> None:
+        if self.on_update is not None:
+            self.on_update(getattr(event, "object_id", None))
+
     def _sync_rooms(self) -> None:
         client = self._client
         if client is None:
@@ -330,6 +338,8 @@ class MAService:
         self._state.rooms = rooms
         self._check_active_room()
         self._state.touch()
+        if self.on_update is not None:
+            self.on_update(None)
 
     def _check_active_room(self) -> None:
         """An active room that left or went offline falls back to this device, with a toast."""
@@ -386,12 +396,8 @@ class MAService:
 
     def _queue_id(self, player_id: str) -> str:
         """The queue that plays in ``player_id`` (its leader's, when it is synced)."""
-        rooms = self._state.rooms
-        room = rooms.get(player_id)
-        if room is not None and room.synced_to in rooms:
-            leader = rooms[room.synced_to]
-            return leader.queue_id or leader.player_id
-        return (room.queue_id if room else None) or player_id
+        room = self._state.queue_room(player_id)
+        return (room.queue_id or room.player_id) if room is not None else player_id
 
     async def _call(self, name: str, *args: Any, **kwargs: Any) -> bool:
         """Send a command; a refused one is logged and toasted, never raised into the key handler."""
@@ -571,6 +577,29 @@ class MAService:
         target = self._queue_id(player_id)
         return await self._call("player_queues.play_media", target, item.uri, QueueOption(option), shuffle=shuffle)
 
+    # -- queue ---------------------------------------------------------------
+
+    async def queue_items(self, queue_id: str, offset: int, limit: int) -> list[QueueRow]:
+        if self._client is None:
+            raise ConnectionError("not connected to Music Assistant")
+        items = await self._client.player_queues.get_queue_items(queue_id, limit=limit, offset=offset)
+        return [queue_row_from_ma(i) for i in items]
+
+    async def queue_play(self, queue_id: str, item_id: str) -> bool:
+        return await self._call("player_queues.play_index", queue_id, item_id)
+
+    async def queue_move(self, queue_id: str, item_id: str, shift: int) -> bool:
+        """Move a track ``shift`` places down (up when negative); 0 makes it play next."""
+        return await self._call("player_queues.move_item", queue_id, item_id, shift)
+
+    async def queue_remove(self, queue_id: str, item_id: str) -> bool:
+        return await self._call("player_queues.delete_item", queue_id, item_id)
+
+    async def queue_add_next(self, queue_id: str, uri: str) -> bool:
+        from music_assistant_models.enums import QueueOption
+
+        return await self._call("player_queues.play_media", queue_id, uri, QueueOption.NEXT)
+
 
 # ---------------------------------------------------------------------------
 # helpers (pure, tested without a server)
@@ -644,6 +673,8 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
         - {"", "native"},
         synced_to=getattr(player, "synced_to", None),
         queue_id=queue.queue_id if queue is not None else None,
+        queue_index=getattr(queue, "current_index", None) if queue is not None else None,
+        queue_size=int(getattr(queue, "items", 0) or 0) if queue is not None else 0,
         title=title,
         artist=getattr(media, "artist", None),
         image_url=absolute(getattr(media, "image_url", None)),
@@ -672,6 +703,18 @@ def item_ref(item: LibItem) -> tuple[str, str]:
 
 
 SUBTITLES = {"artist": "Artist", "playlist": "Playlist", "radio": "Radio", "podcast": "Podcast", "podcast_episode": "Episode"}
+
+
+def queue_row_from_ma(item: Any) -> QueueRow:
+    """A Queue row from a Music Assistant QueueItem (the track's own name, not "Artist - Title")."""
+    media = getattr(item, "media_item", None)
+    title = str(getattr(media, "name", "") or getattr(item, "name", "") or "?")
+    subtitle = _artists(media) if media is not None else ""
+    if not subtitle and media is not None:
+        subtitle = SUBTITLES.get(_enum(getattr(media, "media_type", "")), "")
+    duration = getattr(item, "duration", None) or getattr(media, "duration", None)
+    uri = str(getattr(media, "uri", "") or "") if media is not None else ""
+    return QueueRow(str(item.queue_item_id), title, subtitle, int(duration) if isinstance(duration, int | float) else 0, uri)
 
 
 def lib_item_from_ma(item: Any, image_url: str | None) -> LibItem:

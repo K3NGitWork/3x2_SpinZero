@@ -70,6 +70,10 @@ ICONS: dict[str, str] = {
     "disc": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3"/>',
     "cloud": '<path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.8 3.8 0 0 1 17.5 18z"/>',
     "queue": '<path d="M3 6h18M3 12h18M3 18h11"/>',
+    "lines": '<path d="M4 6h16M4 12h16M4 18h10"/>',  # a queued track
+    "played": '<path d="M5 12l5 5 9-10"/>',  # a played track
+    "move": '<path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/>',  # pick up / a track being moved
+    "queue_empty": '<path d="M3 6h13M3 12h13M3 18h8"/><path d="M17 15l4 3-4 3z"/>',
 }
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
@@ -78,11 +82,13 @@ SIZES: list[tuple[str, int, float]] = [
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
     ("check", 12, 3.0),  # key 5 on Rooms
     ("arrow_right", 12, 3.2),  # key 5: open
-    *[(n, 9, 3.6) for n in ("queue", "arrow_right")],  # the badge on key 5: what holding it does
+    *[(n, 9, 3.6) for n in ("queue", "arrow_right", "move")],  # the badge on key 5: what holding it does
+    *[(n, 12, 2.0) for n in ("lines", "played")],  # the Queue's row cells
+    ("move", 14, 2.4),
     # icons in the boxed 24 px cell at the start of a list row
     *[(n, 14, 1.8) for n in ("search", "pin", "clock", "star", "disc", "cloud", "folder", "artist", "album", "track",
                               "playlist", "radio", "podcast", "audiobook", "play", "shuffle", "speaker", "cast", "group")],
-    *[(n, 24, 1.6) for n in ("search", "cloud", "ma_dashed")],  # empty and error states
+    *[(n, 24, 1.6) for n in ("search", "cloud", "ma_dashed", "queue_empty")],  # empty and error states
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
     *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right", "chevron_down")],

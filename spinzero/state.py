@@ -20,6 +20,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from .queue import QueueList
+
 if TYPE_CHECKING:
     from PIL import Image
 
@@ -65,6 +67,8 @@ class Room:
     protocol_ids: frozenset[str] = frozenset()  # protocol players it wraps (MA's universal player around a Sendspin client)
     synced_to: str | None = None  # the leader this player follows
     queue_id: str | None = None
+    queue_index: int | None = None  # the queue's current track (None: nothing loaded)
+    queue_size: int = 0  # tracks in the queue
     title: str | None = None
     artist: str | None = None
     image_url: str | None = None
@@ -221,6 +225,7 @@ class AppState:
     toast_until: float = 0.0
     toast_seconds: float = 0.0  # how long it shows (the line along its bottom runs down)
     toast_problem: bool = False  # a red square instead of the orange one
+    toast_key: tuple[str, str] | None = None  # a key that acts on the toast, e.g. ("U", "UNDO")
 
     # Music Assistant / Sendspin
     player_name: str = "SpinZero"
@@ -260,6 +265,7 @@ class AppState:
     search_text: str = ""
     search_focus: bool = False  # keys type into the search field
     pins: list[dict[str, str]] = field(default_factory=list)  # pinned Library items, in pin order
+    queue: QueueList = field(default_factory=QueueList)  # Queue screen: the loaded part of the active room's queue
     images: ImageCache = field(default_factory=ImageCache, repr=False)
 
     # device
@@ -318,9 +324,9 @@ class AppState:
             pos = min(pos, self.duration_ms)
         return max(0, pos)
 
-    def show_toast(self, text: str, seconds: float = TOAST_S, *, problem: bool = False) -> None:
-        """A one-line message: done (orange square) or a problem (red square)."""
-        self.update(toast=text, toast_until=time.monotonic() + seconds, toast_seconds=seconds, toast_problem=problem)
+    def show_toast(self, text: str, seconds: float = TOAST_S, *, problem: bool = False, key: tuple[str, str] | None = None) -> None:
+        """A one-line message: done (orange square) or a problem (red square), with an optional key that acts on it."""
+        self.update(toast=text, toast_until=time.monotonic() + seconds, toast_seconds=seconds, toast_problem=problem, toast_key=key)
 
     def toast_text(self, now: float) -> str | None:
         return self.toast if self.toast and now < self.toast_until else None
@@ -347,8 +353,20 @@ class AppState:
     @property
     def active_room(self) -> Room | None:
         """The active room's API data (this device's own entry when it is active and known)."""
-        pid = self.self_room_id if self.active_is_self else self.active_player_id
+        pid = self.active_id
         return self.rooms.get(pid) if pid else None
+
+    @property
+    def active_id(self) -> str | None:
+        """The active room's player id: this device's Music Assistant id when it is active."""
+        return self.self_room_id if self.active_is_self else self.active_player_id
+
+    def queue_room(self, player_id: str | None) -> Room | None:
+        """The room whose queue plays in ``player_id``: its leader's, when it is synced."""
+        room = self.rooms.get(player_id) if player_id else None
+        if room is not None and room.synced_to in self.rooms:
+            return self.rooms[room.synced_to]
+        return room
 
     @property
     def self_room_id(self) -> str | None:

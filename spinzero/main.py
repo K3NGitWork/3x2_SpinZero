@@ -25,6 +25,7 @@ from .input import EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
 from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
+from .queue import QueueScreen
 from .rooms import VISIBLE_ROWS, RoomsScreen
 from .state import AppState, view_step
 from .ui import UI, Renderer
@@ -98,10 +99,11 @@ class App:
         self.renderer = Renderer(seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
         self.sendspin: Any = None  # Sendspin: this device as a speaker
-        self.remote: Any = None  # Music Assistant API: login, rooms (later library, queue, sound)
+        self.remote: Any = None  # Music Assistant API: login, rooms, library, queue (later sound)
         self.room: Any = None  # routes transport and volume to the active room
         self.rooms: Any = None  # the Rooms screen's actions
         self.library: Any = None  # the Library screen's actions
+        self.queue: Any = None  # the Queue screen's actions
         self._hold: tuple[str, asyncio.TimerHandle] | None = None  # key 5 is down: (screen, hold timer)
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
@@ -132,6 +134,7 @@ class App:
             self.room = ActiveRoom(self.state, self.sendspin, self.remote)
             self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
             self.library = LibraryScreen(self.state, self.remote, PinStore(Path(tempfile.gettempdir()) / "spinzero-mock-pins.json"))  # never the real pins
+            self._make_queue()
             return
         from .ma_client import MAService
         from .sendspin_client import SendspinService
@@ -141,6 +144,11 @@ class App:
         self.room = ActiveRoom(self.state, self.sendspin, self.remote)
         self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
         self.library = LibraryScreen(self.state, self.remote)
+        self._make_queue()
+
+    def _make_queue(self) -> None:
+        self.queue = QueueScreen(self.state, self.remote)
+        self.remote.on_update = self.queue.sync
 
     def stop(self) -> None:
         self._stop.set()
@@ -344,7 +352,19 @@ class App:
         self.state.touch()
         return True
 
-    async def dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
+    async def dispatch(self, action: Action) -> None:
+        """Run one action; when it changes the screen, the Queue screen opens or lets go of a picked-up track."""
+        s = self.state
+        before = s.view
+        await self._dispatch(action)
+        if s.view == before:
+            return
+        if before == "queue":
+            self.queue.cancel_move()
+        if s.view == "queue":
+            self.queue.open()
+
+    async def _dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
         s, room = self.state, self.room
         ui = self.config.ui
         try:
@@ -360,6 +380,8 @@ class App:
                         await self.sendspin.cancel_pairing()
                     elif s.view == "library" and self.library.back():
                         pass  # one level up
+                    elif s.view == "queue" and self.queue.cancel_move():
+                        pass  # the picked-up track goes back
                     elif s.view != "now":
                         s.update(view="now")
                     else:
@@ -427,8 +449,22 @@ class App:
                     self.library.back()
                 case Action.FILTER_PREV | Action.FILTER_NEXT:
                     self.library.change_filter(-1 if action is Action.FILTER_PREV else 1)
+                case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "queue":
+                    self.queue.move(-1 if action is Action.SELECT_UP else 1)
+                case Action.PAGE_UP | Action.PAGE_DOWN if s.view == "queue":
+                    self.queue.page_move(-1 if action is Action.PAGE_UP else 1)
+                case Action.SELECT if s.view == "queue":
+                    await self.queue.select()
+                case Action.PICK_UP:
+                    await self.queue.pick_up()
+                case Action.PLAY_NEXT if s.view == "queue":
+                    await self.queue.play_next()
+                case Action.REMOVE:
+                    await self.queue.remove()
+                case Action.UNDO:
+                    await self.queue.undo()
                 case Action.SELECT_UP | Action.SELECT_DOWN | Action.PAGE_UP | Action.PAGE_DOWN | Action.SELECT | Action.SELECT_HOLD:
-                    pass  # Queue and Sound fill in from step 6 on
+                    pass  # Sound fills in in step 7
         except Exception:  # noqa: BLE001 - a failed command must not take the app down
             logger.exception("Action %s failed", action.value)
 
@@ -466,7 +502,7 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
 
 async def render_screenshots(out_dir: Path) -> list[Path]:
     """Render every screen with mock data into ``out_dir``."""
-    from .mock import MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_rooms
+    from .mock import KITCHEN_CURRENT, MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_queue, mock_rooms
 
     out_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
@@ -612,6 +648,38 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.library_stack[0].selected = 1
     s.show_toast("Plays next · Kitchen", seconds=3600)
     shot("30_toast_plays_next", s)
+
+    def queue_base() -> AppState:
+        s = remote_base("kitchen")
+        s.update(view="queue")
+        q = s.queue
+        q.queue_id, q.rows, q.done = "kitchen", mock_queue("kitchen"), True
+        q.center(KITCHEN_CURRENT)
+        return s
+
+    s = queue_base()
+    shot("31_queue", s)
+
+    s = queue_base()
+    q = s.queue
+    q.top, q.moving_from = KITCHEN_CURRENT, KITCHEN_CURRENT + 1
+    q.shift(KITCHEN_CURRENT + 1, KITCHEN_CURRENT + 2)
+    q.selected = KITCHEN_CURRENT + 2
+    shot("32_queue_moving", s)
+
+    s = remote_base(MOCK_SELF_ID)
+    s.update(view="queue")
+    s.queue.queue_id, s.queue.done = MOCK_SELF_ID, True
+    shot("33_queue_empty", s)
+
+    s = queue_base()
+    q = s.queue
+    removed = q.selected_row
+    assert removed is not None
+    del q.rows[q.selected - q.offset]
+    q.top = KITCHEN_CURRENT
+    s.show_toast(f"Removed · {removed.title}", seconds=3600, key=("U", "UNDO"))
+    shot("34_toast_removed", s)
 
     s = base()
     s.update(view="queue", api_status="offline")

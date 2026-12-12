@@ -10,7 +10,7 @@ SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assis
 
 The keys under the screen match the icons drawn above them.
 
-Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms. Queue and Sound are being built; for now they show their frame.
+Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms. Sound is being built; for now it shows its frame.
 
 | Key | Rooms |
 | --- | --- |
@@ -32,6 +32,17 @@ Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Ro
 | Left / Right | change the type filter (Favorites, Search) |
 | / | search, from any screen; type, then Enter or Down for the results |
 | Backspace, Esc | one level back (Esc at the top: Now Playing) |
+
+| Key | Queue (the active room's) |
+| --- | --- |
+| 4 / 6 | select up / down |
+| Fn+L / Fn+M | page up / down |
+| 5, Enter | play from the selected track |
+| N | the selected track plays next |
+| Backspace | remove it; U puts it back while the toast shows |
+| hold 5 | pick it up, then 4 / 6 move it one place, 5 drops it, Esc puts it back |
+
+Played tracks are dimmed and the current one is orange; only the tracks after it can be moved or removed (a Music Assistant rule).
 
 | Key | Now Playing |
 | --- | --- |
@@ -78,6 +89,7 @@ pytest
 | `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token, rooms, commands for other rooms |
 | `spinzero/rooms.py` | Rooms screen: rows, selection and actions |
 | `spinzero/library.py`, `pins.py` | Library screen: drill-down, paging, search; pins kept on this device |
+| `spinzero/queue.py` | Queue screen: the loaded window around the current track, play, move, remove, undo |
 | `spinzero/control.py` | sends transport and volume to the active room (Sendspin or the API) |
 | `spinzero/ui.py`, `render.py` | screens and drawing |
 | `spinzero/display.py` | framebuffer, window and headless displays |
