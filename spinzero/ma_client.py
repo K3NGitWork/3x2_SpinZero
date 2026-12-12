@@ -633,7 +633,7 @@ class MAService:
         except (ActionUnavailable, UnsupportedFeaturedException) as exc:
             raise NotImplementedError(str(exc)) from exc
 
-    def _config(self) -> Any:
+    def _config_api(self) -> Any:
         """The client's config API (player DSP settings live there)."""
         if self._client is None:
             raise ConnectionError("not connected to Music Assistant")
@@ -641,11 +641,11 @@ class MAService:
 
     async def sound_get(self, player_id: str) -> SoundSettings:
         """SpinZero's sound settings in the player's DSP chain."""
-        return settings_from_dsp(await self._dsp(self._config().get_player_dsp_config(player_id)))
+        return settings_from_dsp(await self._dsp(self._config_api().get_player_dsp_config(player_id)))
 
     async def sound_save(self, player_id: str, settings: SoundSettings) -> None:
         """Write the settings into the player's DSP chain, keeping every filter SpinZero does not own."""
-        config = self._config()
+        config = self._config_api()
         current = await self._dsp(config.get_player_dsp_config(player_id))
         await self._dsp(config.save_player_dsp_config(player_id, merge_dsp(current, settings)))
 

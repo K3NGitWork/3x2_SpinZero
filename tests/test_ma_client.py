@@ -188,3 +188,29 @@ def test_paging_schemas_match_the_client_library():
         "get_podcast_episodes": c.PLAYLIST_PODCAST_LISTING_SCHEMA_VERSION,
         "browse": c.VERSIONS_BROWSE_LISTING_SCHEMA_VERSION,
     }
+
+
+def test_sound_settings_reach_the_config_api(tmp_path):
+    """self._config is the SpinZero config, so the client's config API needs its own name."""
+    from spinzero.sound import SoundSettings
+
+    service, _ = _service(tmp_path)
+    saved = []
+
+    class ConfigApi:
+        async def get_player_dsp_config(self, player_id):
+            return type("DSP", (), {"enabled": False, "filters": []})()
+
+        async def save_player_dsp_config(self, player_id, config):
+            saved.append((player_id, config))
+            return config
+
+    service._client = type("Client", (), {"config": ConfigApi(), "server_info": None})()
+
+    async def go():
+        got = await service.sound_get("kitchen")
+        await service.sound_save("kitchen", SoundSettings(bass=2))
+        return got
+
+    assert asyncio.run(go()) == SoundSettings()
+    assert saved and saved[0][0] == "kitchen"
