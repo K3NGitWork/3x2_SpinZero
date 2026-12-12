@@ -26,8 +26,8 @@ from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
 from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
 from .queue import QueueScreen
-from .sound import SoundScreen, SoundSettings
 from .rooms import VISIBLE_ROWS, RoomsScreen
+from .sound import SoundScreen, SoundSettings
 from .state import AppState, view_step
 from .ui import UI, Renderer
 
