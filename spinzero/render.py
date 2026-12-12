@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger(__name__)
 
+MARKER_FRAMES = 72  # pre-rendered positions of the spinning 12 o'clock marker (marker_NN.png)
+
 WIDTH, HEIGHT = 320, 170
 ASSETS = Path(__file__).parent / "assets"
 
@@ -17,7 +19,6 @@ ASSETS = Path(__file__).parent / "assets"
 BG = (0x0E, 0x0E, 0x0E)
 FG = (0xED, 0xED, 0xED)
 DIM = (0x8C, 0x8C, 0x8C)
-OFF_ICON = (0x6E, 0x6E, 0x6E)
 DIMMER = (0x5A, 0x5A, 0x5A)
 REPEAT_OFF = (0x4A, 0x4A, 0x4A)
 GRID = (0x3A, 0x3A, 0x3A)
@@ -26,6 +27,8 @@ ORANGE = (0xFF, 0x5A, 0x00)
 BLUE = (0x5B, 0x7F, 0xFF)
 GREEN = (0x2F, 0xD4, 0x7F)
 RED = (0xFF, 0x45, 0x60)
+SELECTED = (0x1E, 0x1E, 0x1E)  # list row under the cursor
+WARM = (0x1A, 0x12, 0x0C)  # row background of the active room / playing track
 
 Color = tuple[int, int, int]
 
@@ -37,6 +40,7 @@ FONT_DIRS = (
 )
 FONT_FILES = {
     "sans": ("DejaVuSans.ttf",),
+    "sans_bold": ("DejaVuSans-Bold.ttf", "DejaVuSans.ttf"),
     "mono": ("JetBrainsMono-Regular.ttf", "DejaVuSansMono.ttf"),
     "mono_light": ("JetBrainsMono-ExtraLight.ttf", "JetBrainsMono-Light.ttf", "JetBrainsMono-Regular.ttf", "DejaVuSansMono.ttf"),
 }
@@ -73,6 +77,12 @@ def asset(name: str) -> Image.Image:
 
 
 @functools.cache
+def has_icon(icon: str, px: int) -> bool:
+    """Whether assets/icons holds ``icon`` at size ``px``."""
+    return (ASSETS / "icons" / f"{icon}_{px}.png").is_file()
+
+
+@functools.cache
 def tinted(icon: str, px: int, color: Color) -> Image.Image:
     """An icon mask from assets/icons tinted to ``color`` as RGBA."""
     mask = asset(f"icons/{icon}_{px}.png")
@@ -89,6 +99,14 @@ class Canvas:
     def __init__(self, width: int = WIDTH, height: int = HEIGHT) -> None:
         self.image = Image.new("RGB", (width, height), BG)
         self.draw = ImageDraw.Draw(self.image)
+
+    @classmethod
+    def wrap(cls, image: Image.Image) -> Canvas:
+        """Draw on an existing frame."""
+        c = cls.__new__(cls)
+        c.image = image
+        c.draw = ImageDraw.Draw(image)
+        return c
 
     # -- shapes -----------------------------------------------------------
 
@@ -173,9 +191,10 @@ class Canvas:
         *,
         line_height: int,
         offset: float = 0,
+        background: Color = BG,
     ) -> None:
         """Draw text hard-clipped to [x, x+width) (no fade: RGB565 bands), shifted left by ``offset``."""
-        layer = Image.new("RGB", (width, line_height), BG)
+        layer = Image.new("RGB", (width, line_height), background)
         sub = Canvas.__new__(Canvas)
         sub.image = layer
         sub.draw = ImageDraw.Draw(layer)

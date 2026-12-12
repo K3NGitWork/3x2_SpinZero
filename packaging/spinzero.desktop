@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=SpinZero
-Comment=Music Assistant speaker and Home Assistant remote
+Comment=Music Assistant speaker and remote
 Exec=/usr/bin/spinzero
 Icon=share/images/spinzero.png
 Terminal=false

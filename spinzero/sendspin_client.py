@@ -16,9 +16,9 @@ import contextlib
 import io
 import json
 import logging
-import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from aiohttp import ClientError, web
 from aiosendspin.client import ClientListener, PairingSupport, SendspinClient
@@ -45,7 +45,7 @@ from sendspin.settings import get_client_identity, get_client_pairing_store
 from sendspin.utils import get_device_info
 
 from .config import DATA_DIR, STATE_DIR, SendspinConfig
-from .state import AppState
+from .state import AppState, clamp_volume, progress
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ DISCONNECT_TIMEOUT_S = 1.0  # part of the 2 s shutdown budget
 
 
 class PlayerStore:
-    """Persists volume, mute and output delay across restarts (the spec asks for it)."""
+    """Persists volume, mute and output delay, so the speaker restarts at the levels Music Assistant last set."""
 
     def __init__(self, path: Path, initial_volume: int, output_delay_ms: float) -> None:
         self._path = path
@@ -151,8 +151,10 @@ class SendspinService:
         client.add_pairing_abort_listener(self._on_pairing_abort)
 
         logger.info("Sendspin client id %s, audio device %s", identity.peer_id, audio_device.name)
+        self._state.update(self_player_id=identity.peer_id)
         try:
             if self._config.mode == "connect" and self._config.server_url:
+                self._state.update(server_host=urlparse(self._config.server_url).hostname)
                 await self._connect_loop(self._config.server_url)
             else:
                 await self._listen(identity.peer_id)
@@ -164,7 +166,7 @@ class SendspinService:
 
         A missing or busy device (USB DAC unplugged, PipeWire not up yet) shows
         an error on screen and is retried every few seconds, or at once on
-        Ctrl+R. Home Assistant control keeps working meanwhile.
+        Ctrl+R. The other screens keep working meanwhile.
         """
         device_arg = None if self._config.audio_device in ("", "default") else self._config.audio_device
         attempt = 0
@@ -238,6 +240,10 @@ class SendspinService:
                 logger.warning("Handshake with server failed: %s", exc)
             return
         logger.info("Music Assistant connected: %s", current.name)
+        peer = ws.get_extra_info("peername")
+        if isinstance(peer, (tuple, list)) and peer:
+            # Music Assistant dialled us, so its address is the API's host too.
+            self._state.update(server_host=str(peer[0]))
         if previous is not None and self._audio is not None:
             await self._audio.handle_disconnect()
         self._state.update(ma_status="connected", pairing_code=None, ma_error=None)
@@ -285,13 +291,11 @@ class SendspinService:
         if meta.progress is not None:
             pos = self._client.current_track_position() if self._client else None
             changes.update(
-                progress_ms=pos if pos is not None else meta.progress.track_progress,
+                progress(pos if pos is not None else meta.progress.track_progress, meta.progress.playback_speed / 1000),
                 duration_ms=meta.progress.track_duration,
-                playback_speed=meta.progress.playback_speed / 1000,
-                progress_at=time.monotonic(),
             )
         else:
-            changes.update(progress_ms=0, duration_ms=0, playback_speed=0.0)
+            changes.update(progress(0, 0.0), duration_ms=0)
         self._state.update(**changes)
 
     def _on_controller_state(self, payload: ServerStatePayload | None) -> None:
@@ -316,8 +320,7 @@ class SendspinService:
             playback = payload.playback_state.value
             if playback != self._state.playback:
                 # freeze the extrapolated position at the moment playback changes
-                changes["progress_ms"] = self._state.position_ms()
-                changes["progress_at"] = time.monotonic()
+                changes.update(progress(self._state.position_ms()))
             changes["playback"] = playback
             if payload.playback_state == PlaybackStateType.PLAYING and self._state.playback_speed == 0:
                 changes["playback_speed"] = 1.0
@@ -414,7 +417,7 @@ class SendspinService:
         await self._command(MediaCommand.PREVIOUS)
 
     async def change_volume(self, delta: int) -> None:
-        target = max(0, min(100, self._state.volume + delta))
+        target = clamp_volume(self._state.volume + delta)
         self._state.update(volume=target)  # optimistic; the server confirms
         await self._command(MediaCommand.VOLUME, volume=target)
 

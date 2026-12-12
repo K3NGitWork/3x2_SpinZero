@@ -2,22 +2,22 @@
   "package_name": "spinzero",
   "app_name": "SpinZero",
   "bin_name": "spinzero",
-  "version": "1.0.0",
-  "description": "Music Assistant speaker and Home Assistant remote for the CardputerZero",
+  "version": "2.0.0",
+  "description": "Music Assistant speaker and pocket remote for every room",
   "store": {
-    "summary": "Music Assistant speaker and Home Assistant remote for the CardputerZero.",
-    "description": "**SpinZero** turns your CardputerZero into a Music Assistant speaker and a Home Assistant remote. It talks only to your own servers at home.\n\n## Music Assistant speaker\n- Joins Music Assistant as a Sendspin player and plays in sync with your other speakers.\n- Shows the track, artist, cover, time and volume, with a turntable that spins while it plays.\n- Plays through the built-in speaker, or the headphone jack when something is plugged in.\n- When nothing plays, a big clock shows the time, the date and the last track. Press 5 to play it again.\n\n## Home Assistant remote\n- Nine lights, switches, fans, covers, scenes, scripts or buttons a page, in the order you choose.\n- Shows each one's state live, for example ON · 100%.\n- 5 runs the selected one: lights and switches toggle, scenes and scripts run.\n\n## Keys\n- 5: play, pause or run\n- 4 / 6: previous or next track or control\n- 7 / 8: volume\n- 3 / 9: switch between Now Playing and Home\n- Fn+H: every key on one screen\n- Hold Esc: back to the launcher\n\n## Setup\n1. Install SpinZero and restart the CardputerZero once.\n2. Open it. Music Assistant finds it on your network as SpinZero. If it asks for a code, enter the code on the screen.\n3. For Home Assistant, add your URL, a long-lived token and your controls to ~/.config/SpinZero/config.yaml.\n\nThe screen dims after 30 seconds without a key press, to save the battery.\n\nHelp and full settings: https://k3ngitwork.github.io/3x2_Pages/spinzero/support/",
+    "summary": "Music Assistant speaker and pocket remote for every room.",
+    "description": "**SpinZero** turns your CardputerZero into a Music Assistant speaker and a pocket remote for every room in the house. It talks only to your own servers at home.\n\n## Speaker\n- Joins Music Assistant as a Sendspin player and plays in sync with your other speakers.\n- Shows the track, artist, cover, time and volume, with a turntable that spins while it plays.\n- Plays through the built-in speaker, or the headphone jack when something is plugged in.\n\n## Remote\n- **Rooms**: pick the room or group to control, move the music there, set each room's volume.\n- **Library**: search everything, browse your library and services, favorites, recently played and up to 9 pins. Play now, play next or add to the queue.\n- **Queue**: play from any track, play next, remove with undo, pick a track up and move it.\n- **Sound**: bass, treble, balance and loudness, saved in Music Assistant.\n\n## Keys\n- 3 / 9: previous / next screen; Fn+1 to Fn+5 jump to one; / searches\n- 4 / 6: select (Now Playing: previous / next track)\n- 5: the main action; on lists, hold 5 for the second one\n- 7 / 8: volume\n- Fn+H: every key of the screen\n- Hold Esc: back to the launcher\n\n## Setup\n1. Install SpinZero and restart the CardputerZero once.\n2. Open it. Music Assistant finds it on your network as SpinZero. If it asks for a code, enter the code on the screen.\n3. Sign in to Music Assistant once on the device to use the remote screens. Only a token is kept.\n\nThe screen dims after 30 seconds without a key press, to save the battery.\n\nHelp and full settings: https://k3ngitwork.github.io/3x2_Pages/spinzero/support/",
     "categories": [
       "Media",
       "Lifestyle"
     ],
     "screenshots": [
       "docs/screenshots/03_now_playing.png",
-      "docs/screenshots/07_home_assistant.png",
-      "docs/screenshots/05_idle.png",
-      "docs/screenshots/02_pairing.png",
-      "docs/screenshots/10_help_now.png",
-      "docs/screenshots/01_waiting.png"
+      "docs/screenshots/24_library_root.png",
+      "docs/screenshots/31_queue.png",
+      "docs/screenshots/22_rooms.png",
+      "docs/screenshots/35_sound.png",
+      "docs/screenshots/16_remote_kitchen.png"
     ],
     "icon": "spinzero/assets/icon_256.png",
     "license": "Apache-2.0",

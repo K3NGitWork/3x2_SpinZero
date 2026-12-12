@@ -32,6 +32,12 @@ class KeyEvent:
     key: str  # evdev name, e.g. "KEY_5"
     repeat: bool = False
     ctrl: bool = False
+    shift: bool = False
+    up: bool = False  # key released (only sent for RELEASE_KEYS)
+
+
+# Keys whose release the app needs (key 5's long press on list screens).
+RELEASE_KEYS = frozenset({"KEY_5"})
 
 
 KeyCallback = Callable[[KeyEvent], None]
@@ -44,6 +50,7 @@ class EvdevKeyboard:
         self._on_key = on_key
         self._device_path = device_path
         self._ctrl = False
+        self._shift = False
         self._esc_down_at: float | None = None
 
     @staticmethod
@@ -90,6 +97,9 @@ class EvdevKeyboard:
         if name in ("KEY_LEFTCTRL", "KEY_RIGHTCTRL"):
             self._ctrl = value != 0
             return
+        if name in ("KEY_LEFTSHIFT", "KEY_RIGHTSHIFT"):
+            self._shift = value != 0
+            return
         if name == "KEY_ESC":
             # Esc: act on release, and only for a short press (long press = launcher Home).
             if value == 1:
@@ -101,9 +111,11 @@ class EvdevKeyboard:
                     self._on_key(KeyEvent("KEY_ESC"))
             return
         if value == 1:
-            self._on_key(KeyEvent(name, ctrl=self._ctrl))
+            self._on_key(KeyEvent(name, ctrl=self._ctrl, shift=self._shift))
         elif value == 2:
-            self._on_key(KeyEvent(name, repeat=True, ctrl=self._ctrl))
+            self._on_key(KeyEvent(name, repeat=True, ctrl=self._ctrl, shift=self._shift))
+        elif value == 0 and name in RELEASE_KEYS:
+            self._on_key(KeyEvent(name, up=True))
 
 
 class HeadphoneWatcher:

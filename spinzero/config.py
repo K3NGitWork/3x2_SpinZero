@@ -2,7 +2,7 @@
 
 The config lives at ``~/.config/SpinZero/config.yaml`` (the CardputerZero app
 guideline location). On first run it is created from the bundled example with
-mode 0600, because it holds the Home Assistant token.
+mode 0600, because it can hold the Music Assistant login.
 """
 
 from __future__ import annotations
@@ -14,11 +14,9 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import yaml
-
-from .state import entity_domain
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +26,6 @@ STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "stat
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_DIR_NAME
 EXAMPLE_CONFIG = Path(__file__).parent / "config.example.yaml"
 
-HA_ACTIONS = {"toggle", "turn_on", "turn_off", "press", "run", "media_play_pause"}
-HA_ICONS = {"bulb", "fan", "power", "scene", "script", "button", "tv"}
 
 
 class ConfigError(Exception):
@@ -53,27 +49,22 @@ class SendspinConfig:
 
 
 @dataclass(frozen=True)
-class HAEntityConfig:
-    entity_id: str
-    name: str | None = None
-    action: str | None = None
-    icon: str | None = None
+class MusicAssistantConfig:
+    """How to reach the Music Assistant API (rooms, library, queue, sound).
 
-    @property
-    def domain(self) -> str:
-        return entity_domain(self.entity_id)
+    Every field is optional: the server is found through the Sendspin
+    connection and the login can be typed on the device. Values here win.
+    """
 
-
-@dataclass(frozen=True)
-class HomeAssistantConfig:
-    url: str = ""
-    token: str = ""
+    url: str = ""  # http://192.168.1.10:8095
+    token: str = ""  # long-lived token from Music Assistant > profile
+    username: str = ""
+    password: str = ""
     verify_ssl: bool = True
-    entities: tuple[HAEntityConfig, ...] = ()
 
     @property
-    def enabled(self) -> bool:
-        return bool(self.url and self.token)
+    def has_login(self) -> bool:
+        return bool(self.token or (self.username and self.password))
 
 
 @dataclass(frozen=True)
@@ -84,6 +75,7 @@ class UIConfig:
     dim_level: int = 15
     seek_step_s: int = 10
     volume_step: int = 5
+    hold_ms: int = 500  # long press of key 5 on list screens
 
 
 @dataclass(frozen=True)
@@ -95,7 +87,7 @@ class LoggingConfig:
 @dataclass(frozen=True)
 class Config:
     sendspin: SendspinConfig = field(default_factory=SendspinConfig)
-    home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
+    music_assistant: MusicAssistantConfig = field(default_factory=MusicAssistantConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     path: Path | None = None
@@ -165,51 +157,50 @@ def _parse_sendspin(d: dict[str, Any]) -> SendspinConfig:
     )
 
 
-def _parse_entities(raw: Any) -> tuple[HAEntityConfig, ...]:
-    if raw is None:
-        return ()
-    if not isinstance(raw, list):
-        raise ConfigError("home_assistant.entities", "MUST BE A LIST")
-    out: list[HAEntityConfig] = []
-    for i, item in enumerate(raw):
-        where = f"home_assistant.entities[{i}]"
-        if isinstance(item, str):
-            item = {"entity_id": item}
-        if not isinstance(item, dict):
-            raise ConfigError(where, "MUST BE AN ENTITY ID OR A SECTION")
-        entity_id = str(item.get("entity_id", "")).strip()
-        if "." not in entity_id:
-            raise ConfigError(f"{where}.entity_id", "LIKE light.kitchen")
-        action = item.get("action")
-        if action is not None and action not in HA_ACTIONS:
-            raise ConfigError(f"{where}.action", "UNKNOWN ACTION")
-        icon = item.get("icon")
-        if icon is not None and icon not in HA_ICONS:
-            raise ConfigError(f"{where}.icon", "UNKNOWN ICON")
-        name = item.get("name")
-        out.append(
-            HAEntityConfig(
-                entity_id=entity_id,
-                name=str(name) if name is not None else None,
-                action=action,
-                icon=icon,
-            )
-        )
-    return tuple(out)
+MA_DEFAULT_PORT = 8095
 
 
-def _parse_ha(d: dict[str, Any]) -> HomeAssistantConfig:
-    w = "home_assistant"
-    url = (_str(d, "url", w, "") or "").strip().rstrip("/")
-    token = os.environ.get("SPINZERO_HA_TOKEN") or (_str(d, "token", w, "") or "").strip()
+def bracket_ipv6(host: str) -> str:
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def normalize_ma_url(text: str) -> str:
+    """``192.168.1.10`` -> ``http://192.168.1.10:8095``. Plain http without a port gets 8095.
+
+    Raises ValueError for an address that cannot be a URL (bad port).
+    """
+    text = text.strip().rstrip("/")
+    if not text:
+        return ""
+    if "://" not in text:
+        if text.count(":") > 1:
+            text = bracket_ipv6(text)  # a bare IPv6 address
+        text = "http://" + text
+    parts = urlparse(text)
+    port = parts.port  # raises ValueError for a bad port
+    if not parts.hostname:
+        raise ValueError("no host")
+    if port is None and parts.scheme == "http":
+        text = urlunparse(parts._replace(netloc=f"{bracket_ipv6(parts.hostname)}:{MA_DEFAULT_PORT}"))
+    return text
+
+
+def _parse_ma(d: dict[str, Any]) -> MusicAssistantConfig:
+    w = "music_assistant"
+    url = (_str(d, "url", w, "") or "").strip()
     if url and urlparse(url).scheme not in ("http", "https"):
         raise ConfigError(f"{w}.url", "NEEDS http:// OR https://")
-    return HomeAssistantConfig(
-        url=url,
-        token=token,
-        verify_ssl=_bool(d, "verify_ssl", w, True),
-        entities=_parse_entities(d.get("entities")),
-    )
+    try:
+        url = normalize_ma_url(url)
+    except ValueError as exc:
+        raise ConfigError(f"{w}.url", "NOT A VALID ADDRESS") from exc
+    # A value in the file wins over the environment.
+    token = (_str(d, "token", w, "") or "").strip() or os.environ.get("SPINZERO_MA_TOKEN", "").strip()
+    username = (_str(d, "username", w, "") or "").strip()
+    password = _str(d, "password", w, "") or ""
+    if bool(username) != bool(password) and not token:
+        raise ConfigError(f"{w}.{'password' if username else 'username'}", "SET BOTH USERNAME AND PASSWORD")
+    return MusicAssistantConfig(url=url, token=token, username=username, password=password, verify_ssl=_bool(d, "verify_ssl", w, True))
 
 
 def _parse_ui(d: dict[str, Any]) -> UIConfig:
@@ -221,6 +212,7 @@ def _parse_ui(d: dict[str, Any]) -> UIConfig:
         dim_level=_int(d, "dim_level", w, 15, 0, 100),
         seek_step_s=_int(d, "seek_step_s", w, 10, 1, 600),
         volume_step=_int(d, "volume_step", w, 5, 1, 50),
+        hold_ms=_int(d, "hold_ms", w, 500, 200, 2000),
     )
 
 
@@ -239,9 +231,11 @@ def parse_config(raw: Any, path: Path | None = None) -> Config:
         raw = {}
     if not isinstance(raw, dict):
         raise ConfigError("config.yaml", "MUST BE A YAML MAPPING")
+    if "home_assistant" in raw:
+        logger.warning("Ignoring the home_assistant section: SpinZero 2 has no Home Assistant screen")
     return Config(
         sendspin=_parse_sendspin(_section(raw, "sendspin")),
-        home_assistant=_parse_ha(_section(raw, "home_assistant")),
+        music_assistant=_parse_ma(_section(raw, "music_assistant")),
         ui=_parse_ui(_section(raw, "ui")),
         logging=_parse_logging(_section(raw, "logging")),
         path=path,

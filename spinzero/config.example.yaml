@@ -16,27 +16,17 @@ sendspin:
   output_delay_ms: 0
   initial_volume: 60
 
-home_assistant:
-  # Leave url or token empty to turn the Home Assistant screen off.
-  url: "http://homeassistant.local:8123"
-  # Long-lived access token: Home Assistant > your profile > Security > Long-lived access tokens.
-  # You can also set the SPINZERO_HA_TOKEN environment variable instead.
-  token: ""
+music_assistant:
+  # SpinZero finds the server through the Sendspin connection and asks for
+  # your Music Assistant login on the screen the first time. Set these only to
+  # skip that, or when the server sits behind a proxy.
+  url: null                   # e.g. http://192.168.1.10:8095
+  # Either a long-lived token (Music Assistant > your profile > tokens) ...
+  token: ""                   # or the SPINZERO_MA_TOKEN environment variable
+  # ... or a username and password: SpinZero logs in and keeps a token.
+  username: ""
+  password: ""
   verify_ssl: true
-  # Shown 9 per page in this order. Keys 4/6 move, 5 runs, Z/C change page.
-  # action (optional): toggle | turn_on | turn_off | press | run | media_play_pause
-  #   default by domain: light/switch/fan/input_boolean/cover -> toggle, scene/script -> run,
-  #   button/input_button -> press, media_player -> media_play_pause
-  # icon (optional): bulb | fan | power | scene | script | button | tv
-  entities:
-    - entity_id: light.living_room
-      name: "Ceiling"
-    - entity_id: light.desk_lamp
-      name: "Desk lamp"
-    - entity_id: scene.movie_time
-      name: "Movie"
-    - entity_id: script.goodnight
-      name: "Bedtime"
 
 ui:
   fps_active: 20      # while something animates (marquee, tonearm, progress)
@@ -45,6 +35,7 @@ ui:
   dim_level: 15       # backlight level when dimmed, 0-100
   seek_step_s: 10     # Z / C seek step on Now Playing
   volume_step: 5      # 7 / 8 volume step
+  hold_ms: 500        # hold 5 this long (ms) for the second action on list screens
 
 logging:
   level: INFO

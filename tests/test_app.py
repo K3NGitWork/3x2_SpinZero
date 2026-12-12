@@ -20,7 +20,7 @@ async def _run(script):
     app = App(cfg, display, mock=True)
     runner = asyncio.create_task(app.run())
     await asyncio.sleep(0.05)
-    app.ma._delay = 0  # noqa: SLF001
+    app.sendspin._delay = 0  # noqa: SLF001
     await script(app)
     app.stop()
     await asyncio.wait_for(runner, 5)
@@ -41,15 +41,6 @@ def test_mock_session():
         _press(app, "KEY_6")
         await asyncio.sleep(0.05)
         assert s.title == "Slow Motion"
-        _press(app, "KEY_9")
-        await asyncio.sleep(0.05)
-        assert s.view == "ha"
-        _press(app, "KEY_6", "KEY_X", "KEY_C")
-        await asyncio.sleep(0.05)
-        assert s.ha_selected == 9 + 1  # next, down a row (4), next page keeps column -> clamps to last
-        _press(app, "KEY_ESC")
-        await asyncio.sleep(0.05)
-        assert s.view == "now"
 
     app, display = asyncio.run(_run(script))
     assert display.frame is not None and display.frame.size == (320, 170)
@@ -66,7 +57,7 @@ def test_esc_on_now_playing_quits():
 
 def test_screenshots(tmp_path: Path):
     paths = asyncio.run(render_screenshots(tmp_path))
-    assert len(paths) == 13
+    assert len(paths) == 37
     assert all(p.stat().st_size > 1000 for p in paths)
 
 
@@ -140,3 +131,47 @@ def test_platter_spins_up_with_the_arm():
     before = r._anim.spin_deg  # noqa: SLF001
     r.render(s, now=t + 1, wall=wall)
     assert r._anim.spin_deg == before  # stopped once the arm is parked  # noqa: SLF001
+
+
+def test_login_screen_typing_and_submit():
+    async def script(app: App):
+        await asyncio.sleep(0.05)
+        s = app.state
+        s.update(api_status="login")
+        assert s.login_open
+        _press(app, "KEY_S", "KEY_E", "KEY_B", "KEY_ENTER")
+        assert s.login.username == "seb" and s.login.focus == 2
+        app.on_key(KeyEvent("KEY_P", shift=True))
+        _press(app, "KEY_1", "KEY_BACKSPACE", "KEY_W")
+        assert s.login.password == "Pw"
+        submitted = []
+        app.remote.submit_login = lambda *a: submitted.append(a)
+        _press(app, "KEY_ENTER")
+        assert submitted == [("", "seb", "Pw")]
+        _press(app, "KEY_ESC")
+        assert not s.login_open and not app._stop.is_set()  # noqa: SLF001
+
+    asyncio.run(_run(script))
+
+
+def test_login_enter_jumps_to_the_empty_field():
+    async def script(app: App):
+        await asyncio.sleep(0.05)
+        s = app.state
+        s.update(api_status="login")
+        _press(app, "KEY_ENTER")
+        assert s.login.focus == 1  # username still empty
+        _press(app, "KEY_TAB")
+        assert s.login.focus == 2
+        _press(app, "KEY_TAB")
+        assert s.login.focus == 1  # server row hidden: wraps past it
+
+    asyncio.run(_run(script))
+
+
+def test_mock_api_connects():
+    async def script(app: App):
+        await asyncio.sleep(1.2)
+        assert app.state.api_status == "connected"
+
+    asyncio.run(_run(script))

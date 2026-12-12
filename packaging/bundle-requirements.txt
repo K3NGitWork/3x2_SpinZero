@@ -2,3 +2,4 @@
 # evdev and PyYAML come from Debian instead (python3-evdev, python3-yaml):
 # evdev ships no wheels, and both are in Trixie.
 sendspin==9.1.*
+music-assistant-client==1.10.0

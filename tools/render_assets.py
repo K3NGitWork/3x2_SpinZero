@@ -20,22 +20,27 @@ from pathlib import Path
 import cairosvg
 from PIL import Image, ImageDraw
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from spinzero.render import MARKER_FRAMES
+from spinzero.splash import ARM_FRAMES
+
 OUT = Path(__file__).resolve().parent.parent / "spinzero" / "assets"
 
 # name -> (inner svg, viewBox size, stroke width in viewBox units, extra attrs)
 ICONS: dict[str, str] = {
     "ma": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
     "ma_dashed": '<circle cx="12" cy="12" r="9" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="2.5"/>',
-    "ha": '<path d="M3 11l9-7 9 7M5 10v10h14V10"/>',
-    "ha_error": '<path d="M3 11l9-7 9 7M5 10v10h14V10M3 3l18 18"/>',
     "wifi": '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5v.5"/>',
     "wifi_off": '<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M3 3l18 18"/>',
+    "remote": '<rect x="7" y="2" width="10" height="20" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 18h4"/>',
     "headphones": '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1"/>'
     '<rect x="17" y="14" width="4" height="6" rx="1"/>',
     "shuffle": '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
     "repeat": '<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h16M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/>',
     "chevron_left": '<path d="M15 5l-7 7 7 7"/>',
     "chevron_right": '<path d="M9 5l7 7-7 7"/>',
+    "chevron_down": '<path d="M5 9l7 7 7-7"/>',
     "prev": '<path d="M19 5L9 12l10 7z"/><path d="M5 5v14"/>',
     "next": '<path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/>',
     "play": '<path d="M8 5l11 7-11 7z"/>',
@@ -46,25 +51,57 @@ ICONS: dict[str, str] = {
     "arrow_left": '<path d="M20 12H5M11 6l-6 6 6 6"/>',
     "arrow_right": '<path d="M4 12h15M13 6l6 6-6 6"/>',
     "power": '<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>',
-    "bulb": '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
-    "fan": '<circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7 2 0 2 3 0 5M14 12c4 0 7 1 7 4 0 2-3 2-5 0'
-    'M12 14c0 4-1 7-4 7-2 0-2-3 0-5M10 12c-4 0-7-1-7-4 0-2 3-2 5 0"/>',
-    "scene": '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
-    "script": '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
-    "button": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
-    "tv": '<rect x="3" y="5" width="18" height="12" rx="1"/><path d="M8 21h8"/>',
     "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "speaker": '<rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6v.5"/>',
+    "group": '<rect x="2" y="5" width="9" height="15" rx="1.5"/><rect x="13" y="5" width="9" height="15" rx="1.5"/>'
+    '<circle cx="6.5" cy="14" r="2"/><circle cx="17.5" cy="14" r="2"/>',
+    "cast": '<path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.5"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+    "pin": '<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>',
+    "heart": '<path d="M12 20s-8-5-8-11a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z"/>',
+    "library": '<path d="M4 4v16M9 4v16M14 5l5 15"/>',
+    "folder": '<path d="M3 6h7l2 2h9v11H3z"/>',
+    "artist": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    "album": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+    "track": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    "playlist": '<path d="M3 6h12M3 12h12M3 18h7"/><path d="M17 18V9l4-1"/><circle cx="15" cy="18" r="2"/>',
+    "radio": '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l9-5"/><circle cx="15" cy="14" r="2.5"/>',
+    "podcast": '<circle cx="12" cy="10" r="3"/><path d="M12 14v7M6 15a8 8 0 1 1 12 0"/>',
+    "audiobook": '<path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/>',
+    "arrow_up": '<path d="M12 20V5M6 11l6-6 6 6"/>',
+    "arrow_down": '<path d="M12 4v15M6 13l6 6 6-6"/>',
+    "check": '<path d="M4 12l5 5 11-11"/>',
+    "star": '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
+    "disc": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3"/>',
+    "cloud": '<path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.8 3.8 0 0 1 17.5 18z"/>',
+    "queue": '<path d="M3 6h18M3 12h18M3 18h11"/>',
+    "lines": '<path d="M4 6h16M4 12h16M4 18h10"/>',  # a queued track
+    "played": '<path d="M5 12l5 5 9-10"/>',  # a played track
+    "move": '<path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/>',  # pick up / a track being moved
+    "queue_empty": '<path d="M3 6h13M3 12h13M3 18h8"/><path d="M17 15l4 3-4 3z"/>',
+    "reset": '<path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 3v5h5"/>',  # Sound: a row back to flat
+    "lock": '<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 }
 
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "ha", "ha_error", "headphones", "shuffle", "repeat")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
+    ("check", 12, 3.0),  # key 5 on Rooms
+    ("arrow_right", 12, 3.2),  # key 5: open
+    *[(n, 9, 3.6) for n in ("queue", "arrow_right", "move")],  # the badge on key 5: what holding it does
+    *[(n, 12, 2.0) for n in ("lines", "played")],  # the Queue's row cells
+    ("move", 14, 2.4),
+    ("reset", 12, 3.0),  # key 5 on Sound
+    ("lock", 22, 1.8),  # Sound needs an admin account
+    # icons in the boxed 24 px cell at the start of a list row
+    *[(n, 14, 1.8) for n in ("search", "pin", "clock", "star", "disc", "cloud", "folder", "artist", "album", "track",
+                              "playlist", "radio", "podcast", "audiobook", "play", "shuffle", "speaker", "cast", "group")],
+    *[(n, 24, 1.6) for n in ("search", "cloud", "ma_dashed", "queue_empty")],  # empty and error states
     ("pause", 12, 4.0),
     ("power", 12, 2.5),
-    *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right")],
-    *[(n, 20, 2.4) for n in ("prev", "next", "vol_down", "vol_up", "vol_mute", "arrow_left", "arrow_right")],
-    *[(n, 14, 1.714) for n in ("bulb", "fan", "power", "scene", "script", "button", "tv")],
+    *[(n, 10, 4.8) for n in ("chevron_left", "chevron_right", "chevron_down")],
+    *[(n, 20, 2.4) for n in ("prev", "next", "vol_down", "vol_up", "vol_mute", "arrow_left", "arrow_right", "arrow_up", "arrow_down")],
 ]
 
 TURNTABLE = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
@@ -75,7 +112,6 @@ TURNTABLE = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" vi
 # platter centre while the art and the arm stay still.
 MARKER = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
 <path d="M45 2v6" stroke="#FF5A00" stroke-width="2" transform="rotate({angle:.2f} 45 43)"/></svg>"""
-MARKER_FRAMES = 72  # 5 degree steps
 
 TURNTABLE_WAITING = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox="0 -8 98 96" fill="none">
 <circle cx="45" cy="43" r="41" stroke="#5A5A5A" stroke-width="2" stroke-dasharray="3 3"/>
@@ -92,7 +128,10 @@ ARM = """<svg xmlns="http://www.w3.org/2000/svg" width="98" height="96" viewBox=
 
 ARM_PARKED_DEG = -20.0
 ARM_PLAYING_DEG = -2.7
-ARM_FRAMES = 18
+
+LOGIN = """<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none" stroke="{color}" stroke-width="2">
+<circle cx="28" cy="28" r="26"{dash}/><circle cx="28" cy="28" r="17" stroke="#2E2E2E"/><circle cx="28" cy="28" r="6"/>
+<path d="M28 2v6" stroke="#FF5A00"/></svg>"""
 
 ERROR_CONFIG = """<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none"
  stroke="#FF4560" stroke-width="2"><circle cx="28" cy="28" r="26"/><path d="M28 14v18"/>
@@ -154,8 +193,10 @@ def main() -> int:
         angle = ARM_PARKED_DEG + (ARM_PLAYING_DEG - ARM_PARKED_DEG) * eased
         render(ARM.format(angle=angle)).save(OUT / f"arm_{i:02d}.png", optimize=True)
     art_mask().save(OUT / "art_mask.png", optimize=True)
-    render(ERROR_CONFIG).save(OUT / "error_config.png", optimize=True)
     render(ERROR_TOKEN).save(OUT / "error_token.png", optimize=True)
+    render(ERROR_CONFIG).save(OUT / "error_config.png", optimize=True)
+    render(LOGIN.format(color="#EDEDED", dash="")).save(OUT / "login.png", optimize=True)
+    render(LOGIN.format(color="#FF4560", dash=' stroke-dasharray="5 4"')).save(OUT / "login_no_server.png", optimize=True)
     render(APP_ICON.format(size=256)).convert("RGB").save(OUT / "icon_256.png", optimize=True)
     # APPLaunch icon: 100x100 RGBA with a transparent background, like the stock apps
     launcher = APP_ICON.replace('<rect width="256" height="256" fill="#0E0E0E"/>', "")

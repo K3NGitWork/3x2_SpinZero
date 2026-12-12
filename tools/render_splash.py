@@ -18,25 +18,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from spinzero import __version__  # noqa: E402
-from spinzero import render as r  # noqa: E402
 from spinzero.display import to_rgb565  # noqa: E402
-from spinzero.render import DIM, FG, ORANGE, Canvas, font  # noqa: E402
+from spinzero.render import DIM, ORANGE, Canvas, font  # noqa: E402
 from spinzero.splash import ARM_FRAMES, SPLASH_FILE, SPLASH_VERSION_FILE  # noqa: E402
+from spinzero.ui import draw_turntable_card  # noqa: E402
 
 
 def frame(arm: int, dots: int) -> bytes:
     c = Canvas()
     c.text(8, 0, "SPINZERO", font("mono", 12), DIM, line_height=16, spacing=1)
     c.text(312, 0, f"V{__version__}", font("mono", 12), DIM, line_height=16, spacing=1, anchor="r")
-    c.paste(r.asset("turntable_waiting.png"), 10, 25)
-    c.paste(r.asset(f"arm_{arm:02d}.png"), 10, 25)
-    x = 120
-    c.text(x, 30, "SpinZero", font("sans", 15), FG, line_height=18)
-    mono = font("mono", 12)
-    c.text(x, 56, "MUSIC ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
-    c.text(x, 71, "+ HOME ASSISTANT", mono, DIM, line_height=15, spacing=0.5)
-    right = c.text(x, 102, "STARTING", mono, ORANGE, line_height=15, spacing=1)
-    c.dots(right + 6, 109, ORANGE, dots)
+    draw_turntable_card(c, arm, "SpinZero", (("MUSIC ASSISTANT", DIM), ("SPEAKER + REMOTE", DIM)), "STARTING", ORANGE, dots)
     return to_rgb565(c.image)
 
 

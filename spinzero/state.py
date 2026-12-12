@@ -3,96 +3,241 @@
 Network clients and the input task write here; the UI only reads. Every write
 goes through :meth:`AppState.update` (or :meth:`AppState.touch`), which bumps a
 version number and wakes the render loop, so nothing is drawn unless something
-changed.
+changed. One exception: asking :class:`ImageCache` for a cover that is not
+there yet queues it for the API task to fetch (the UI asks for what it shows).
+
+Two sources feed it: Sendspin (this device as a speaker: audio, now playing,
+its own volume) and the Music Assistant API (every room; library, queues and
+sound settings). The *active room* decides which one Now Playing and the
+transport keys follow.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
+
+from .queue import QueueList
+from .sound import SoundView
 
 if TYPE_CHECKING:
     from PIL import Image
 
-View = Literal["now", "ha"]
+    from .library import ListPage
+
+View = Literal["now", "queue", "sound", "rooms", "library"]
 MAStatus = Literal["starting", "waiting", "connected", "pairing", "offline", "error"]
-HAStatus = Literal["disabled", "connecting", "connected", "auth_failed", "offline"]
+APIStatus = Literal["off", "connecting", "login", "connected", "offline", "error"]
 Playback = Literal["playing", "paused", "stopped"]
 Repeat = Literal["off", "one", "all"]
 
-VIEWS: tuple[View, ...] = ("now", "ha")
-HA_COLUMNS = 3
-HA_PAGE_SIZE = HA_COLUMNS * 3
-
-# Domains whose entities have no on/off state: running them is a one-shot action.
-MOMENTARY_DOMAINS = frozenset({"scene", "script", "button", "input_button"})
-
-
-def entity_domain(entity_id: str) -> str:
-    """``light.kitchen`` -> ``light``."""
-    return entity_id.split(".", 1)[0]
+# Carousel order (wraps): Now Playing is the start screen; Library sits left of it, Queue right.
+VIEWS: tuple[View, ...] = ("now", "queue", "sound", "rooms", "library")
+TAB_LABELS: dict[str, str] = {"rooms": "RMS", "library": "LIB", "now": "NOW", "queue": "QUE", "sound": "SND"}
+VIEW_TITLES: dict[str, str] = {"rooms": "ROOMS", "library": "LIBRARY", "now": "NOW PLAYING", "queue": "QUEUE", "sound": "SOUND"}
+TOAST_S = 2.0
+IMAGE_RETRY_S = 30
+ART_PX = 120  # covers of other rooms, fetched from Music Assistant's image proxy
+COVER_PX = 24  # Library row covers
 
 
-def entity_slug(entity_id: str) -> str:
-    """``light.kitchen_main`` -> ``kitchen main`` (fallback display name)."""
-    return entity_id.split(".", 1)[-1].replace("_", " ")
+def view_step(view: str, step: int) -> View:
+    """The screen ``step`` places left (-1) or right (+1) of ``view``, wrapping."""
+    i = VIEWS.index(view) if view in VIEWS else VIEWS.index("now")
+    return VIEWS[(i + step) % len(VIEWS)]
 
 
 @dataclass
-class HAEntity:
-    """One configured Home Assistant entity, as the UI shows it."""
+class Room:
+    """One Music Assistant player or group, as Now Playing, routing and the Rooms screen need it."""
 
-    entity_id: str
+    player_id: str
     name: str
-    icon: str
-    action: str
-    state: str = "unknown"
-    attributes: dict[str, Any] = field(default_factory=dict)
+    is_group_player: bool = False  # a dedicated group player (MA "group" type)
+    available: bool = True
+    powered: bool | None = None  # False = switched off (dimmed on Rooms)
+    playback: Playback = "stopped"
+    volume: int | None = None
+    muted: bool = False
+    group_volume: int | None = None
+    group_muted: bool = False
+    members: list[str] = field(default_factory=list)  # group members, or players synced to this leader
+    protocol_ids: frozenset[str] = frozenset()  # protocol players it wraps (MA's universal player around a Sendspin client)
+    synced_to: str | None = None  # the leader this player follows
+    queue_id: str | None = None
+    queue_index: int | None = None  # the queue's current track (None: nothing loaded)
+    queue_size: int = 0  # tracks in the queue
+    title: str | None = None
+    artist: str | None = None
+    image_url: str | None = None
+    duration_ms: int = 0
+    elapsed_ms: int = 0
+    elapsed_at: float = 0.0  # time.monotonic() when elapsed_ms was valid
+    shuffle: bool = False
+    repeat: Repeat = "off"
 
     @property
-    def domain(self) -> str:
-        return entity_domain(self.entity_id)
+    def queue_key(self) -> str:
+        """The id of this room's queue (Music Assistant uses the player id when it names none)."""
+        return self.queue_id or self.player_id
 
     @property
-    def available(self) -> bool:
-        return self.state not in ("unavailable", "unknown")
+    def is_group(self) -> bool:
+        return self.is_group_player or any(m != self.player_id for m in self.members)
 
     @property
-    def is_on(self) -> bool:
-        return self.state in ("on", "open", "playing", "home", "unlocked")
+    def uses_group_volume(self) -> bool:
+        return self.is_group and self.group_volume is not None
 
     @property
-    def label(self) -> str:
-        """Short status text for the grid cell."""
-        if not self.available:
-            return "UNAVAILABLE"
-        domain = self.domain
-        if domain == "scene":
-            return "SCENE"
-        if domain == "script":
-            return "RUNNING" if self.state == "on" else "SCRIPT"
-        if domain in ("button", "input_button"):
-            return "BUTTON"
-        if domain == "light" and self.state == "on":
-            brightness = self.attributes.get("brightness")
-            if isinstance(brightness, (int, float)):
-                return f"ON · {round(brightness / 255 * 100)}%"
-        if domain == "fan" and self.state == "on":
-            pct = self.attributes.get("percentage")
-            if isinstance(pct, (int, float)) and pct:
-                return f"ON · {round(pct)}%"
-        return self.state.replace("_", " ").upper()
+    def effective_volume(self) -> int:
+        return (self.group_volume if self.uses_group_volume else self.volume) or 0
 
     @property
-    def lit(self) -> bool:
-        """Whether the cell draws bright (active) or dim."""
-        if not self.available:
-            return False
-        if self.domain in MOMENTARY_DOMAINS:
-            return True
-        return self.is_on
+    def effective_muted(self) -> bool:
+        return self.group_muted if self.uses_group_volume else self.muted
+
+    def position_ms(self, now: float | None = None) -> int:
+        now = time.monotonic() if now is None else now
+        pos = self.elapsed_ms
+        if self.playback == "playing":
+            pos += int((now - self.elapsed_at) * 1000)
+        if self.duration_ms > 0:
+            pos = min(pos, self.duration_ms)
+        return max(0, pos)
+
+    def set_elapsed(self, ms: int) -> None:
+        """Move the play position: ``elapsed_ms`` and ``elapsed_at`` always change together."""
+        self.elapsed_ms, self.elapsed_at = ms, time.monotonic()
+
+
+@dataclass(frozen=True)
+class NowPlaying:
+    """What Now Playing shows, from Sendspin (this device) or the API (another room)."""
+
+    title: str | None
+    artist: str | None
+    playback: Playback
+    position_ms: int
+    duration_ms: int
+    volume: int
+    muted: bool
+    shuffle: bool
+    repeat: Repeat
+    room: str  # active room label, e.g. "Living room + 2"
+    room_icon: str  # speaker | cast | group
+    art: Image.Image | None
+    art_key: tuple  # changes when the art changes (render caches)
+    remote: bool  # another room, controlled over the API
+
+
+class ImageCache:
+    """Small LRU of covers fetched from Music Assistant, keyed by (url, size).
+
+    The UI asks with :meth:`get`; a miss is queued in ``wanted`` and the API
+    task fetches it, then calls :meth:`put`.
+    """
+
+    def __init__(self, capacity: int = 64) -> None:
+        self._images: OrderedDict[tuple[str, int], Image.Image | None] = OrderedDict()
+        self.wanted: OrderedDict[tuple[str, int], None] = OrderedDict()
+        self._failed: dict[tuple[str, int], float] = {}  # key -> monotonic time of the last failed fetch
+        self.capacity = capacity
+        self.event = asyncio.Event()
+
+    def get(self, url: str | None, size: int) -> Image.Image | None:
+        if not url:
+            return None
+        key = (url, size)
+        if key in self._images:
+            self._images.move_to_end(key)
+            return self._images[key]
+        failed_at = self._failed.get(key)
+        if failed_at is not None and time.monotonic() - failed_at < IMAGE_RETRY_S:
+            return None
+        if key not in self.wanted:
+            self.wanted[key] = None
+            while len(self.wanted) > 12:
+                self.wanted.popitem(last=False)
+            self.event.set()
+        return None
+
+    def fail(self, url: str, size: int) -> None:
+        """A fetch failed: try again after IMAGE_RETRY_S, when the UI asks again."""
+        self.wanted.pop((url, size), None)
+        self._failed[(url, size)] = time.monotonic()
+        if len(self._failed) > 64:
+            self._failed.clear()
+
+    def put(self, url: str, size: int, image: Image.Image | None) -> None:
+        self._failed.pop((url, size), None)
+        self._images[(url, size)] = image
+        self._images.move_to_end((url, size))
+        self.wanted.pop((url, size), None)
+        while len(self._images) > self.capacity:
+            self._images.popitem(last=False)
+
+
+@dataclass
+class LoginForm:
+    """The Music Assistant login screen: three fields, typed on the keyboard."""
+
+    server: str = ""
+    username: str = ""
+    password: str = ""
+    focus: int = 1  # 0 server, 1 username, 2 password
+    error: str | None = None
+    busy: bool = False
+    ask_server: bool = False  # show the server field (it could not be found by itself)
+    dismissed: bool = False  # Esc: not now; Ctrl+R shows it again
+
+    FIELDS = ("server", "username", "password")
+
+    @property
+    def first_field(self) -> int:
+        return 0 if self.ask_server else 1
+
+    LAST = 2  # the password field
+
+    def move_focus(self, step: int) -> None:
+        """Tab/Down (+1) and Up (-1), wrapping over the visible fields."""
+        first = self.first_field
+        self.focus = first + (self.focus - first + step) % (self.LAST + 1 - first)
+
+    def first_empty(self) -> int | None:
+        return next((i for i in range(self.first_field, self.LAST + 1) if not self.value(i).strip()), None)
+
+    def hide_server(self) -> None:
+        """The server is known again: drop the server row and keep focus on a visible field."""
+        self.ask_server = False
+        self.focus = max(self.focus, 1)
+
+    def show_server(self) -> None:
+        self.ask_server, self.focus = True, 0
+
+    def value(self, index: int) -> str:
+        return getattr(self, self.FIELDS[index])
+
+    def set_value(self, index: int, text: str) -> None:
+        setattr(self, self.FIELDS[index], text)
+
+
+def progress(position_ms: int, speed: float | None = None) -> dict[str, Any]:
+    """AppState changes for a new track position: ``progress_ms`` and ``progress_at`` always move
+    together (and ``playback_speed`` when given), so :meth:`AppState.position_ms` extrapolates
+    from the right moment. Use as ``state.update(**progress(pos), ...)``."""
+    changes: dict[str, Any] = {"progress_ms": position_ms, "progress_at": time.monotonic()}
+    if speed is not None:
+        changes["playback_speed"] = speed
+    return changes
+
+
+def clamp_volume(volume: float) -> int:
+    """A volume inside 0 to 100."""
+    return int(max(0, min(100, volume)))
 
 
 @dataclass
@@ -101,6 +246,11 @@ class AppState:
     view: View = "now"
     help_open: bool = False
     dimmed: bool = False
+    toast: str | None = None
+    toast_until: float = 0.0
+    toast_seconds: float = 0.0  # how long it shows (the line along its bottom runs down)
+    toast_problem: bool = False  # a red square instead of the orange one
+    toast_key: tuple[str, str] | None = None  # a key that acts on the toast, e.g. ("U", "UNDO")
 
     # Music Assistant / Sendspin
     player_name: str = "SpinZero"
@@ -124,12 +274,25 @@ class AppState:
     group_name: str | None = None
     last_track: str | None = None  # "Title · Artist" of the last track, for the idle screen
     has_controller_state: bool = False
+    self_player_id: str | None = None  # our Sendspin client id (MA's protocol player id for us)
+    server_host: str | None = None  # Music Assistant host, learned from the Sendspin connection
 
-    # Home Assistant
-    ha_status: HAStatus = "disabled"
-    ha_entities: list[HAEntity] = field(default_factory=list)
-    ha_selected: int = 0
-    ha_pending: dict[str, float] = field(default_factory=dict)  # entity_id -> monotonic send time
+    # Music Assistant API (the remote side)
+    api_status: APIStatus = "off"
+    api_error: str | None = None
+    login: LoginForm = field(default_factory=LoginForm)
+    rooms: dict[str, Room] = field(default_factory=dict)  # player_id -> Room, from the API
+    active_player_id: str | None = None  # None = this device
+    rooms_cursor: str | None = None  # Rooms screen: key of the selected row
+    rooms_top: int = 0  # Rooms screen: first row on screen
+    rooms_expanded: set[str] = field(default_factory=set)  # Rooms screen: groups shown with their members
+    library_stack: list[ListPage] = field(default_factory=list)  # Library screen: the drill-down, top level first
+    search_text: str = ""
+    search_focus: bool = False  # keys type into the search field
+    pins: list[dict[str, str]] = field(default_factory=list)  # pinned Library items, in pin order
+    sound: SoundView = field(default_factory=SoundView)  # Sound screen: the speaker being edited
+    queue: QueueList = field(default_factory=QueueList)  # Queue screen: the loaded part of the active room's queue
+    images: ImageCache = field(default_factory=ImageCache, repr=False)
 
     # device
     wifi: bool | None = None  # None = unknown, False = no network link
@@ -187,22 +350,135 @@ class AppState:
             pos = min(pos, self.duration_ms)
         return max(0, pos)
 
-    @property
-    def has_track(self) -> bool:
-        return bool(self.title)
+    def show_toast(self, text: str, seconds: float = TOAST_S, *, problem: bool = False, key: tuple[str, str] | None = None) -> None:
+        """A one-line message: done (orange square) or a problem (red square), with an optional key that acts on it."""
+        self.update(toast=text, toast_until=time.monotonic() + seconds, toast_seconds=seconds, toast_problem=problem, toast_key=key)
+
+    def toast_text(self, now: float) -> str | None:
+        return self.toast if self.toast and now < self.toast_until else None
 
     @property
-    def ha_pages(self) -> int:
-        return max(1, -(-len(self.ha_entities) // HA_PAGE_SIZE))
+    def api_ready(self) -> bool:
+        return self.api_status == "connected"
+
+    # -- the active room ---------------------------------------------------
 
     @property
-    def ha_page(self) -> int:
-        return self.ha_selected // HA_PAGE_SIZE
+    def pairing_open(self) -> bool:
+        """Music Assistant is pairing and the code is on screen."""
+        return self.ma_status == "pairing" and bool(self.pairing_code)
 
-    def selected_entity(self) -> HAEntity | None:
-        if 0 <= self.ha_selected < len(self.ha_entities):
-            return self.ha_entities[self.ha_selected]
-        return None
+    @property
+    def active_is_self(self) -> bool:
+        """True when Now Playing and the keys follow this device (Sendspin).
+
+        Another room is only followed while the API is connected and the room is
+        known. While the API is down the choice is kept, so it comes back after a
+        reconnect if the room is still there (a room that went offline is dropped).
+        """
+        pid = self.active_player_id
+        if pid is None or pid == self.self_room_id:
+            return True
+        return not self.api_ready or pid not in self.rooms
+
+    @property
+    def active_room(self) -> Room | None:
+        """The active room's API data (this device's own entry when it is active and known)."""
+        pid = self.active_id
+        return self.rooms.get(pid) if pid else None
+
+    @property
+    def active_id(self) -> str | None:
+        """The active room's player id: this device's Music Assistant id when it is active."""
+        return self.self_room_id if self.active_is_self else self.active_player_id
+
+    def queue_room(self, player_id: str | None) -> Room | None:
+        """The room whose queue plays in ``player_id``: its leader's, when it is synced."""
+        room = self.rooms.get(player_id) if player_id else None
+        if room is not None and room.synced_to in self.rooms:
+            return self.rooms[room.synced_to]
+        return room
+
+    @property
+    def self_room_id(self) -> str | None:
+        """This device's Music Assistant player id.
+
+        MA wraps a Sendspin client in a "universal player" with its own id and
+        lists the Sendspin client id among its protocols, so look it up there.
+        """
+        me = self.self_player_id
+        if me is None:
+            return None
+        if me in self.rooms:
+            return me
+        return next((pid for pid, room in self.rooms.items() if me in room.protocol_ids), me)
+
+    def room_label(self, room: Room) -> str:
+        """``Kitchen``, or ``Living room + 2`` for a leader with two synced players."""
+        others = [m for m in room.members if m != room.player_id and m in self.rooms]
+        if not room.is_group_player and others:
+            return f"{room.name} + {len(others)}"
+        return room.name
+
+    @property
+    def active_label(self) -> str:
+        room = self.active_room
+        if self.active_is_self:
+            if room is not None and room.synced_to in self.rooms:
+                return self.room_label(self.rooms[room.synced_to])
+            return self.player_name
+        assert room is not None
+        return self.room_label(room)
+
+    @property
+    def active_icon(self) -> str:
+        room = self.active_room
+        if room is not None and (room.is_group or (self.active_is_self and room.synced_to in self.rooms)):
+            return "group"
+        return "speaker" if self.active_is_self else "cast"
+
+    def now_playing(self, now: float | None = None) -> NowPlaying:
+        if self.active_is_self:
+            return NowPlaying(
+                title=self.title,
+                artist=self.artist,
+                playback=self.playback,
+                position_ms=self.position_ms(now),
+                duration_ms=self.duration_ms,
+                volume=self.volume,
+                muted=self.muted,
+                shuffle=self.shuffle,
+                repeat=self.repeat,
+                room=self.active_label,
+                room_icon=self.active_icon,
+                art=self.artwork,
+                art_key=("self", self.artwork_version),
+                remote=False,
+            )
+        room = self.active_room
+        assert room is not None
+        art = self.images.get(room.image_url, ART_PX)
+        return NowPlaying(
+            title=room.title,
+            artist=room.artist,
+            playback=room.playback,
+            position_ms=room.position_ms(now),
+            duration_ms=room.duration_ms,
+            volume=room.effective_volume,
+            muted=room.effective_muted,
+            shuffle=room.shuffle,
+            repeat=room.repeat,
+            room=self.active_label,
+            room_icon=self.active_icon,
+            art=art,
+            art_key=("room", room.image_url, art is not None),
+            remote=True,
+        )
+
+    @property
+    def login_open(self) -> bool:
+        """Whether the login screen covers the current screen."""
+        return self.api_status == "login" and not self.login.dismissed
 
 
 def format_time(ms: int) -> str:
