@@ -21,6 +21,10 @@ Layout (matches the design and the M5 guideline):
 from __future__ import annotations
 
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .state import View
 
 
 class Action(Enum):
@@ -77,7 +81,7 @@ class Action(Enum):
     LOUDNESS = "loudness"
 
 
-GO_VIEW: dict[Action, str] = {
+GO_VIEW: dict[Action, View] = {
     Action.GO_ROOMS: "rooms",
     Action.GO_LIBRARY: "library",
     Action.GO_NOW: "now",
@@ -197,7 +201,7 @@ SOUND: dict[str, Action] = {
     "KEY_C": Action.VALUE_UP,
 }
 
-SCREENS: dict[str, dict[str, Action]] = {
+SCREENS: dict[View, dict[str, Action]] = {
     "now": NOW_PLAYING,
     "rooms": ROOMS,
     "library": LIBRARY,
@@ -206,7 +210,7 @@ SCREENS: dict[str, dict[str, Action]] = {
 }
 
 # Screens where holding 5 does something (the key bar shows an orange badge on 5).
-HOLD: dict[str, Action] = {"rooms": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE, "queue": Action.PICK_UP}
+HOLD: dict[View, Action] = {"rooms": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE, "queue": Action.PICK_UP}
 
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {
@@ -225,14 +229,14 @@ REPEATABLE = {
 }
 
 
-def lookup(key: str, view: str, *, ctrl: bool = False) -> Action | None:
+def lookup(key: str, view: View, *, ctrl: bool = False) -> Action | None:
     """Action for ``key`` on ``view``, or None."""
     if ctrl:
         return Action.RECONNECT if key == "KEY_R" else None
     return SCREENS.get(view, NOW_PLAYING).get(key) or GLOBAL.get(key)
 
 
-def hold_action(view: str) -> Action | None:
+def hold_action(view: View) -> Action | None:
     """What holding 5 does on ``view`` (None: 5 acts on press, as on Now Playing)."""
     return HOLD.get(view)
 
@@ -272,7 +276,7 @@ def key_char(key: str, *, shift: bool = False) -> str | None:
 # The help overlay (Fn+H): one page per screen, two columns of (keys, what they do).
 # "{seek}" is the seek step in seconds.
 HelpRows = tuple[tuple[str, str], ...]
-HELP_PAGES: dict[str, tuple[HelpRows, HelpRows]] = {
+HELP_PAGES: dict[View, tuple[HelpRows, HelpRows]] = {
     "now": (
         (("4 / 6", "PREV/NEXT"), ("5", "PLAY/PAUSE"), ("7 / 8", "VOLUME"), ("Z / C", "SEEK ±{seek} S"),
          ("M", "MUTE"), ("S", "SHUFFLE"), ("R", "REPEAT")),

@@ -15,10 +15,13 @@ a member row), expand / collapse a group (Right / Left).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
 from .library import window
-from .state import AppState, Room
+from .state import AppState, Room, clamp_volume
+
+if TYPE_CHECKING:
+    from .services import Remote, Speaker
 
 VISIBLE_ROWS = 4  # 28 px rows between the status bar and the bottom bar
 
@@ -116,7 +119,7 @@ def visible_top(s: AppState, rows: list[RoomRow]) -> int:
 class RoomsScreen:
     """Key actions of the Rooms screen. Commands go to Sendspin for this device, else the API."""
 
-    def __init__(self, state: AppState, sendspin: Any, remote: Any) -> None:
+    def __init__(self, state: AppState, sendspin: Speaker, remote: Remote) -> None:
         self._state = state
         self._sendspin = sendspin
         self._remote = remote
@@ -206,4 +209,4 @@ class RoomsScreen:
         current, _ = row.volume(self._state)
         if current is None:
             return  # the room does not report a volume: nothing to step from
-        await self._remote.set_volume(row.room.player_id, max(0, min(100, current + delta)), group=row.uses_group_volume)
+        await self._remote.set_volume(row.room.player_id, clamp_volume(current + delta), group=row.uses_group_volume)

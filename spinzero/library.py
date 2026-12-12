@@ -17,10 +17,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .pins import MAX_PINS, PinStore
 from .state import AppState
+
+if TYPE_CHECKING:
+    from .services import Remote
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +271,7 @@ def library_page() -> ListPage:
 class LibraryScreen:
     """Key actions of the Library screen. Music Assistant calls go through ``remote``."""
 
-    def __init__(self, state: AppState, remote: Any, pins: PinStore | None = None) -> None:
+    def __init__(self, state: AppState, remote: Remote, pins: PinStore | None = None) -> None:
         self._state = state
         self._remote = remote
         self._pins = pins or PinStore()

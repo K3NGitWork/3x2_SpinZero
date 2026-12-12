@@ -27,6 +27,7 @@ from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_hea
 from .pins import PinStore
 from .queue import QueueScreen
 from .rooms import VISIBLE_ROWS, RoomsScreen
+from .services import Remote, Speaker
 from .sound import SoundScreen, SoundSettings
 from .state import AppState, view_step
 from .ui import UI, Renderer
@@ -38,6 +39,8 @@ MAX_CRASHES = 3  # crashes within CRASH_WINDOW_S that end the app
 CRASH_WINDOW_S = 60
 RESTART_DELAY_S = 1.0
 SHUTDOWN_BUDGET_S = 2.0
+SENDSPIN_RESERVE_S = 1.0  # kept for Sendspin to release the audio device
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 MAX_FIELD_CHARS = 128
 # Actions that still work while the help overlay is open: volume and mute, whichever screen maps them.
 HELP_KEEPS = frozenset({
@@ -99,13 +102,14 @@ class App:
         self.mock = mock
         self.renderer = Renderer(seek_step_s=config.ui.seek_step_s)
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
-        self.sendspin: Any = None  # Sendspin: this device as a speaker
-        self.remote: Any = None  # Music Assistant API: login, rooms, library, queue, sound
-        self.room: Any = None  # routes transport and volume to the active room
-        self.rooms: Any = None  # the Rooms screen's actions
-        self.library: Any = None  # the Library screen's actions
-        self.queue: Any = None  # the Queue screen's actions
-        self.sound: Any = None  # the Sound screen's actions
+        # Set by _make_services when run() starts:
+        self.sendspin: Speaker  # Sendspin: this device as a speaker
+        self.remote: Remote  # Music Assistant API: login, rooms, library, queue, sound
+        self.room: ActiveRoom  # routes transport and volume to the active room
+        self.rooms: RoomsScreen  # the Rooms screen's actions
+        self.library: LibraryScreen  # the Library screen's actions
+        self.queue: QueueScreen  # the Queue screen's actions
+        self.sound: SoundScreen  # the Sound screen's actions
         self._hold: tuple[str, asyncio.TimerHandle] | None = None  # key 5 is down: (screen, hold timer)
         self._stop = asyncio.Event()
         self._tasks: dict[str, list[asyncio.Task[Any]]] = {}
@@ -133,23 +137,18 @@ class App:
 
             self.sendspin = MockSendspin(self.state)
             self.remote = MockMA(self.state)
-            self.room = ActiveRoom(self.state, self.sendspin, self.remote)
-            self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
-            self.library = LibraryScreen(self.state, self.remote, PinStore(Path(tempfile.gettempdir()) / "spinzero-mock-pins.json"))  # never the real pins
-            self._make_screens()
-            return
-        from .ma_client import MAService
-        from .sendspin_client import SendspinService
+            pins = PinStore(Path(tempfile.gettempdir()) / "spinzero-mock-pins.json")  # never the real pins
+        else:
+            from .ma_client import MAService
+            from .sendspin_client import SendspinService
 
-        self.sendspin = SendspinService(self.config.sendspin, self.state)
-        self.remote = MAService(self.config.music_assistant, self.state)
+            self.sendspin = SendspinService(self.config.sendspin, self.state)
+            self.remote = MAService(self.config.music_assistant, self.state)
+            pins = None
         self.room = ActiveRoom(self.state, self.sendspin, self.remote)
         self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
-        self.library = LibraryScreen(self.state, self.remote)
-        self._make_screens()
-
-    def _make_screens(self) -> None:
-        """The Queue and Sound screens, which follow Music Assistant's updates."""
+        self.library = LibraryScreen(self.state, self.remote, pins)
+        # the Queue and Sound screens follow Music Assistant's updates
         self.queue = QueueScreen(self.state, self.remote)
         self.sound = SoundScreen(self.state, self.remote)
         self.remote.on_update = self._on_remote_update
@@ -214,24 +213,38 @@ class App:
         """Teardown in order, within SHUTDOWN_BUDGET_S: input, UI, Music Assistant API, Sendspin, screen.
 
         Sendspin says goodbye and closes the audio stream before its task is
-        cancelled, then the panel is blanked and the backlight restored.
+        cancelled, then the panel is blanked and the backlight restored. The
+        groups before it may use only what is left after SENDSPIN_RESERVE_S, so
+        a slow input, UI or API teardown cannot starve the audio release.
         """
         logger.info("Shutting down")
         deadline = time.monotonic() + SHUTDOWN_BUDGET_S
+
+        def left(reserve: float = 0.0, floor: float = 0.05) -> float:
+            return max(floor, deadline - reserve - time.monotonic())
+
         for group in ("input", "ui", "remote", "music"):
             if group == "remote":
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(self.remote.shutdown(), max(0.05, min(0.5, deadline - time.monotonic() - 0.5)))
+                await self._shutdown_step("Music Assistant API", lambda: self.remote.shutdown(), min(0.5, left(SENDSPIN_RESERVE_S)))
             if group == "music":
-                with contextlib.suppress(Exception):
-                    await asyncio.wait_for(self.sendspin.shutdown(), max(0.1, deadline - time.monotonic() - 0.2))
+                await self._shutdown_step("Sendspin", lambda: self.sendspin.shutdown(), left(0.2, floor=SENDSPIN_RESERVE_S - 0.2))
             tasks = self._tasks.get(group, [])
             for task in tasks:
                 task.cancel()
             if tasks:
-                await asyncio.wait(tasks, timeout=max(0.05, deadline - time.monotonic()))
+                await asyncio.wait(tasks, timeout=left(0.0 if group == "music" else SENDSPIN_RESERVE_S))
         self.display.close()
         logger.info("Bye")
+
+    @staticmethod
+    async def _shutdown_step(name: str, step: TaskFactory, timeout: float) -> None:
+        """Run one teardown step; a failure or timeout is logged and the next step still runs."""
+        try:
+            await asyncio.wait_for(step(), timeout)
+        except TimeoutError:
+            logger.warning("%s shutdown took longer than %.2f s", name, timeout)
+        except Exception:  # the remaining teardown must still run
+            logger.exception("%s shutdown failed", name)
 
     # -- dimming ---------------------------------------------------------
 
@@ -386,7 +399,7 @@ class App:
                 case Action.BACK:
                     if s.help_open:
                         s.update(help_open=False)
-                    elif s.ma_status == "pairing" and s.pairing_code:
+                    elif s.pairing_open:
                         await self.sendspin.cancel_pairing()
                     elif s.view == "library" and self.library.back():
                         pass  # one level up
@@ -490,7 +503,7 @@ class App:
 
 
 async def show_config_error(display: Display, error: ConfigError, windowed: bool) -> None:
-    """Show the error until Esc (or 60 s), then exit."""
+    """Show the error until Esc, SIGINT/SIGTERM/SIGHUP (or 60 s), then blank the panel and exit."""
     display.show(Renderer().render_config_error(error.field, error.message))
     done = asyncio.Event()
 
@@ -504,6 +517,10 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
         task = asyncio.create_task(EvdevKeyboard(on_key).run())
     else:  # pragma: no cover
         task = None
+    loop = asyncio.get_running_loop()
+    for sig in STOP_SIGNALS:
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, done.set)
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(done.wait(), 60)
     if task is not None:
@@ -765,7 +782,7 @@ async def _amain(args: argparse.Namespace) -> int:
     app = App(config, display, mock=args.mock)
 
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for sig in STOP_SIGNALS:
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, app.stop)
 

@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger(__name__)
 
+MARKER_FRAMES = 72  # pre-rendered positions of the spinning 12 o'clock marker (marker_NN.png)
+
 WIDTH, HEIGHT = 320, 170
 ASSETS = Path(__file__).parent / "assets"
 

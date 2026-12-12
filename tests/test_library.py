@@ -220,6 +220,7 @@ def test_typing_goes_to_the_search_field(tmp_path):
 
     async def go():
         app = App(parse_config({"ui": {"dim_after_s": 0}, "logging": {"file": None}}), ImageDisplay(), mock=True)
+        app._make_services()  # run() does this before the first key
         s = app.state
         app.library = LibraryScreen(s, MockMA(s), PinStore(tmp_path / "pins.json"))
         s.update(view="library")

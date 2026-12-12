@@ -29,6 +29,18 @@ SpinZero works without editing anything. Its settings are in `~/.config/SpinZero
 
 Every option is explained in [config.example.yaml](../config.example.yaml). A mistake in the file shows a CONFIG ERROR screen naming the field.
 
+### Audio levels (ES8389)
+
+Music Assistant sets SpinZero's volume in software, so set the hardware levels once and leave them. Over SSH on the device:
+
+1. Find the codec: `aplay -l` lists the ES8389 card and its number.
+2. Set the PipeWire output: `wpctl status` shows the sinks; `wpctl set-default <id>` picks the ES8389 one, and `wpctl set-volume @DEFAULT_AUDIO_SINK@ 100%` leaves the volume to Music Assistant.
+3. Set the codec mixer: `alsamixer -c <card>` (or `amixer -c <card> scontrols` to list the controls). Raise the DAC, speaker and headphone controls to about 80 % and unmute them (M in alsamixer). Leave the microphone controls as they are.
+4. Test: `speaker-test -D default -c 2 -t sine -l 1` plays a tone on the speaker, or on headphones when they are plugged in.
+5. Keep the levels across reboots: `sudo alsactl store`.
+
+The mixer control names are not yet checked on a CardputerZero. If the sound distorts at full volume in Music Assistant, lower the codec level in step 3 rather than the PipeWire volume.
+
 ## 3. First start
 
 1. Open SpinZero from the launcher (Media).
@@ -79,7 +91,7 @@ The build has only run in a cloud container so far. These need a check on a real
 - DejaVu Sans Bold (`DejaVuSans-Bold.ttf`, in `fonts-dejavu-core`) for the album header title; without it the regular weight is used.
 - Whether key 5 sends a release event (hold 5 on list screens needs it), and how holding 5 for `ui.hold_ms` feels.
 - That the launcher hands over the framebuffer and keyboard cleanly, and takes them back on exit.
-- Audio through PipeWire to the ES8389 at low latency, and multi-room sync.
+- Audio through PipeWire to the ES8389 at low latency, the codec mixer control names (see "Audio levels" above), and multi-room sync.
 - Group permissions on the stock image (`input`, `video`, backlight writes).
 - The Music Assistant API against a real server: `music-assistant-client` 1.10.0 is pinned and has not yet been tried against a live server, so check login, rooms, library, queue edits and sound with your server version.
 - Sound: whether a non-admin Music Assistant account may change DSP settings (otherwise the screen shows "Needs a Music Assistant admin account"), and how long the stream drops out when a setting is saved.
