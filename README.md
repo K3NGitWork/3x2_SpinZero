@@ -74,17 +74,72 @@ Holding Esc goes back to the launcher, as in every CardputerZero app. Quitting s
 
 ## Install
 
-See [docs/DEPLOY.md](docs/DEPLOY.md). In short, build on a computer and install on the device (building on the device runs out of memory):
+The examples use the default user and host, `pi@cardputerzero.local`. Use your own if they differ. Run the `scp` and `ssh` lines on your computer.
+
+### Install by hand
+
+1. Get `spinzero_2.0.0_arm64.deb`, either from the [Releases page](https://github.com/K3NGitWork/3x2_SpinZero/releases) or built yourself (see below).
+2. Copy it to the CardputerZero:
+
+   ```sh
+   scp spinzero_2.0.0_arm64.deb pi@cardputerzero.local:
+   ```
+
+3. Install it on the device. Use `apt`, not `dpkg -i`, because apt also installs what the package depends on (PortAudio, PipeWire ALSA, evdev, fonts):
+
+   ```sh
+   ssh pi@cardputerzero.local
+   sudo apt update
+   sudo apt install ./spinzero_2.0.0_arm64.deb
+   ```
+
+4. The first install adds `pi` to the `input`, `video` and `audio` groups. Restart the CardputerZero once (`sudo reboot`) so this takes effect.
+5. Open **SpinZero** from the launcher (Media). To try it without a server first, run `spinzero --mock` over SSH.
+
+To update, install the newer `.deb` the same way. Your settings, login and pins are kept. To remove SpinZero, run `sudo apt remove spinzero`.
+
+### Build the .deb yourself
+
+Build on a computer. Building on the device runs out of memory. You need Python 3 with pip and `dpkg-deb`, and the build fetches prebuilt aarch64 wheels from PyPI:
 
 ```sh
-packaging/build_deb.sh
-scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:
-ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'
+packaging/build_deb.sh            # writes dist/spinzero_2.0.0_arm64.deb
 ```
 
-Settings live in `~/.config/SpinZero/config.yaml` (see [config.example.yaml](config.example.yaml)).
+`install.sh` does steps 3 and 4 in one go, and also creates the config: `scp dist/spinzero_*_arm64.deb install.sh pi@cardputerzero.local:`, then `ssh pi@cardputerzero.local './install.sh spinzero_2.0.0_arm64.deb'`. [docs/DEPLOY.md](docs/DEPLOY.md) has the details: audio levels, first start, troubleshooting.
 
-Pinned libraries: `sendspin` 9.1.x and `music-assistant-client` 1.10.0 (see `requirements.txt`). Not yet tested against a live Music Assistant server; the client checks the server's schema version and refuses one that is too old.
+## Change the config over SSH
+
+SpinZero works without a config file: it asks for the Music Assistant login on the screen. Settings live in `~/.config/SpinZero/config.yaml` on the device. SpinZero writes it on first start, and [config.example.yaml](config.example.yaml) explains every option.
+
+**Download, edit, upload.** Run these on your computer:
+
+```sh
+# 1. download
+scp pi@cardputerzero.local:.config/SpinZero/config.yaml .
+
+# 2. edit config.yaml in any editor
+
+# 3. upload, and keep it readable only by you (it can hold a token or password)
+scp config.yaml pi@cardputerzero.local:.config/SpinZero/config.yaml
+ssh pi@cardputerzero.local 'chmod 600 ~/.config/SpinZero/config.yaml'
+```
+
+If the download says the file doesn't exist, SpinZero hasn't started yet. Start it once, or copy the example into place first:
+
+```sh
+ssh pi@cardputerzero.local 'mkdir -p ~/.config/SpinZero && install -m 600 /usr/share/doc/spinzero/config.example.yaml ~/.config/SpinZero/config.yaml'
+```
+
+**Or edit it on the device:** `ssh -t pi@cardputerzero.local nano ~/.config/SpinZero/config.yaml` (Ctrl+O saves, Ctrl+X quits).
+
+**Apply it:** SpinZero reads the file when it starts. Quit it (hold Esc, or Esc on Now Playing) and open it again from the launcher. If a value is wrong, SpinZero shows a CONFIG ERROR screen naming the field. Fix it and start again. To see what happened, read the log:
+
+```sh
+ssh pi@cardputerzero.local 'tail -n 30 ~/.local/state/SpinZero/spinzero.log'
+```
+
+Pinned libraries: `sendspin` 9.1.x and `music-assistant-client` 1.10.0 (see `requirements.txt`). SpinZero hasn't been tested against a live Music Assistant server yet. The client checks the server's schema version and refuses one that is too old.
 
 ## Develop
 
