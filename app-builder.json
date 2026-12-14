@@ -2,7 +2,7 @@
   "package_name": "spinzero",
   "app_name": "SpinZero",
   "bin_name": "spinzero",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Music Assistant speaker and pocket remote for every room",
   "store": {
     "summary": "Music Assistant speaker and pocket remote for every room.",
