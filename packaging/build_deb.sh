@@ -32,6 +32,13 @@ python3 -m pip install --quiet --no-compile --target "$STAGE/usr/lib/spinzero/si
     -r packaging/bundle-requirements.txt
 # The launcher draws the UI; the TUI-only extras of the sendspin CLI are not needed at runtime.
 rm -rf "$STAGE/usr/lib/spinzero/site/bin"
+# Desktop media controls (MPRIS): only the sendspin CLI daemon and TUI load them, never
+# SpinZero. Leaving them out also leaves out Unidecode (GPL-2.0+), which mpris-api needs.
+# tests/test_bundle.py fails if SpinZero ever starts importing any of these.
+for pkg in aiosendspin_mpris mpris_api unidecode; do
+    rm -rf "$STAGE/usr/lib/spinzero/site/$pkg"
+    find "$STAGE/usr/lib/spinzero/site" -maxdepth 1 -iname "${pkg}-*.dist-info" -exec rm -rf {} +
+done
 
 echo "==> Copying app"
 cp -r spinzero "$STAGE/usr/lib/spinzero/"
