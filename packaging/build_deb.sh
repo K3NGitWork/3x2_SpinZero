@@ -64,8 +64,8 @@ Priority: optional
 Homepage: https://github.com/K3NGitWork/3x2_SpinZero
 Description: Music Assistant speaker and remote for the CardputerZero
  SpinZero turns the M5Stack CardputerZero into a Sendspin player for Music
- Assistant (synced multi-room audio, track info, artwork, controls) and a
- pocket remote for every room: library, search, queue, players and sound.
+ Assistant (in sync with your other players and groups, track info, artwork, controls) and a
+ pocket remote for every player and group: library, search, queue, players and sound.
 CONTROL
 
 install -m 0755 packaging/postinst "$STAGE/DEBIAN/postinst"

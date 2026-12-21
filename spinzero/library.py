@@ -47,7 +47,7 @@ FILTERED_SOURCES = frozenset({"favorites", "search"})
 ROOT: tuple[tuple[str, str, str, str], ...] = (
     ("Search…", "search", "search", ""),
     ("Pinned", "pin", "pinned", ""),
-    ("Recently played", "clock", "recent", "Across every room"),
+    ("Recently played", "clock", "recent", "Across all players and groups"),
     ("Favorites", "star", "favorites", "Artists, albums, tracks, radio…"),
     ("Library", "disc", "library", "Artists, albums, tracks, radio…"),
     ("Services", "cloud", "services", "Spotify, Tidal, local files…"),

@@ -2,7 +2,7 @@
 
 A Music Assistant speaker and pocket remote for the M5Stack CardputerZero.
 
-SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assistant can stream to it in sync with your other speakers. Version 2 also makes it a remote for every Music Assistant player: pick a player, browse and search the library, edit the queue and set the sound, all from the keyboard. Home Assistant support (version 1) is gone.
+SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assistant can stream to it in sync with your other speakers. Version 2 also makes it a remote for every Music Assistant player and group: pick one, browse and search the library, edit the queue and set the sound, all from the keyboard. Home Assistant support (version 1) is gone.
 
 | | |
 | --- | --- |
