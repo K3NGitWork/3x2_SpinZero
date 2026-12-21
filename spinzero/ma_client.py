@@ -378,7 +378,7 @@ class MAService:
         if room is not None and room.available:
             return
         s.active_player_id = None
-        s.show_toast(f"{room.name if room else 'Room'} offline · now on {s.player_name}", problem=True)
+        s.show_toast(f"{room.name if room else 'Player'} offline · now on {s.player_name}", problem=True)
 
     def _absolute(self, url: str | None) -> str | None:
         if not url:

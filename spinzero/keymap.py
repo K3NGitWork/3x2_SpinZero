@@ -8,7 +8,7 @@ tracking except Ctrl.
 Layout (matches the design and the M5 guideline):
 
 - 3 / 9: previous / next screen (edge tabs, wrapping); Tab: next screen;
-  Fn+1 to Fn+5 (F1 to F5): jump to Library, Now Playing, Queue, Rooms, Sound
+  Fn+1 to Fn+5 (F1 to F5): jump to Library, Now Playing, Queue, Players, Sound
   (Fn+2 is Now Playing, the start screen);
   "/": search (the Library)
 - 4 5 6: the main three actions of the screen; 5 is always the main action.
@@ -297,7 +297,7 @@ HELP_PAGES: dict[View, tuple[HelpRows, HelpRows]] = {
     ),
     "rooms": (
         (("4 / 6", "SELECT"), ("5 ENTER", "MAKE ACTIVE"), ("HOLD 5", "MOVE HERE"), ("P", "PLAY/PAUSE"),
-         ("7 / 8", "ROOM VOL"), ("M", "MUTE ROOM"), ("Z / C", "FOLD GROUP")),
+         ("7 / 8", "PLAYER VOL"), ("M", "MUTE PLAYER"), ("Z / C", "FOLD GROUP")),
         (("3/9 TAB", "SCREENS"), ("FN+L/M", "PAGE"), ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"),
          ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),

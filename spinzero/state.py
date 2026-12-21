@@ -36,8 +36,8 @@ Repeat = Literal["off", "one", "all"]
 
 # Carousel order (wraps): Now Playing is the start screen; Library sits left of it, Queue right.
 VIEWS: tuple[View, ...] = ("now", "queue", "sound", "rooms", "library")
-TAB_LABELS: dict[str, str] = {"rooms": "RMS", "library": "LIB", "now": "NOW", "queue": "QUE", "sound": "SND"}
-VIEW_TITLES: dict[str, str] = {"rooms": "ROOMS", "library": "LIBRARY", "now": "NOW PLAYING", "queue": "QUEUE", "sound": "SOUND"}
+TAB_LABELS: dict[str, str] = {"rooms": "PLR", "library": "LIB", "now": "NOW", "queue": "QUE", "sound": "SND"}
+VIEW_TITLES: dict[str, str] = {"rooms": "PLAYERS", "library": "LIBRARY", "now": "NOW PLAYING", "queue": "QUEUE", "sound": "SOUND"}
 TOAST_S = 2.0
 IMAGE_RETRY_S = 30
 ART_PX = 120  # covers of other rooms, fetched from Music Assistant's image proxy
