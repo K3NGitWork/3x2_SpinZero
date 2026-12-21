@@ -6,7 +6,7 @@ from PIL import ImageChops
 
 from spinzero.library import LibItem, ListPage, detail_header, provider_tag, root_page
 from spinzero.ma_client import lib_item_from_ma, provider_of, queue_item_provider, queue_row_from_ma
-from spinzero.mock import MOCK_SELF_ID, mock_rooms
+from spinzero.mock import MOCK_SELF_ID, mock_players
 from spinzero.state import AppState
 from spinzero.ui import Renderer
 
@@ -47,11 +47,11 @@ def test_a_queue_item_names_the_stream_ma_picked():
     assert queue_row_from_ma(not_yet).provider == "filesystem_local"
 
 
-def test_rows_and_now_playing_draw_the_tag_and_leave_room_for_it():
+def test_rows_and_now_playing_draw_the_tag_and_leave_player_for_it():
     r = Renderer()
     s = AppState()
     s.update(api_status="connected", self_player_id=MOCK_SELF_ID, view="library")
-    s.rooms.update(mock_rooms())
+    s.players.update(mock_players())
     frames = []
     for provider in ("", "plex"):
         item = LibItem("Album", "Band", "media", "album", "x://album/1", provider=provider)

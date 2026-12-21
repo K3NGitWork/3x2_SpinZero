@@ -87,7 +87,7 @@ ICONS: dict[str, str] = {
 SIZES: list[tuple[str, int, float]] = [
     *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
-    ("check", 12, 3.0),  # key 5 on Rooms
+    ("check", 12, 3.0),  # key 5 on Players
     ("arrow_right", 12, 3.2),  # key 5: open
     *[(n, 9, 3.6) for n in ("queue", "arrow_right", "move")],  # the badge on key 5: what holding it does
     *[(n, 12, 2.0) for n in ("lines", "played")],  # the Queue's row cells

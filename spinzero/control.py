@@ -1,6 +1,6 @@
-"""Transport and volume for the active room.
+"""Transport and volume for the active player.
 
-This device is controlled over Sendspin, as in 1.x. Any other room is
+This device is controlled over Sendspin, as in 1.x. Any other player is
 controlled over the Music Assistant API with its player id. Callers say what
 to do; this module decides where it goes.
 """
@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 REPEAT_CYCLE = {"off": "all", "all": "one", "one": "off"}
 
 
-class ActiveRoom:
-    """Routes commands to Sendspin (this device) or the API (another room)."""
+class ActivePlayer:
+    """Routes commands to Sendspin (this device) or the API (another player)."""
 
     def __init__(self, state: AppState, sendspin: Speaker, remote: Remote) -> None:
         self._state = state
@@ -26,7 +26,7 @@ class ActiveRoom:
         self._remote = remote
 
     def _target(self) -> str | None:
-        """The other room's player id, or None for this device."""
+        """The other player's player id, or None for this device."""
         s = self._state
         return None if s.active_is_self else s.active_player_id
 
@@ -47,37 +47,37 @@ class ActiveRoom:
         if pid is None:
             await self._sendspin.change_volume(delta)
             return
-        room = self._state.rooms[pid]
-        await self._remote.set_volume(pid, clamp_volume(room.effective_volume + delta))
+        player = self._state.players[pid]
+        await self._remote.set_volume(pid, clamp_volume(player.effective_volume + delta))
 
     async def toggle_mute(self) -> None:
         pid = self._target()
         if pid is None:
             await self._sendspin.toggle_mute()
             return
-        await self._remote.set_mute(pid, not self._state.rooms[pid].effective_muted)
+        await self._remote.set_mute(pid, not self._state.players[pid].effective_muted)
 
     async def toggle_shuffle(self) -> None:
         pid = self._target()
         if pid is None:
             await self._sendspin.toggle_shuffle()
             return
-        await self._remote.set_shuffle(pid, not self._state.rooms[pid].shuffle)
+        await self._remote.set_shuffle(pid, not self._state.players[pid].shuffle)
 
     async def cycle_repeat(self) -> None:
         pid = self._target()
         if pid is None:
             await self._sendspin.cycle_repeat()
             return
-        await self._remote.set_repeat(pid, REPEAT_CYCLE[self._state.rooms[pid].repeat])
+        await self._remote.set_repeat(pid, REPEAT_CYCLE[self._state.players[pid].repeat])
 
     async def seek_relative(self, offset_ms: int) -> None:
         pid = self._target()
         if pid is None:
             await self._sendspin.seek_relative(offset_ms)
             return
-        room = self._state.rooms[pid]
-        target = room.position_ms() + offset_ms
-        if room.duration_ms > 0:
-            target = min(target, room.duration_ms - 1000)
+        player = self._state.players[pid]
+        target = player.position_ms() + offset_ms
+        if player.duration_ms > 0:
+            target = min(target, player.duration_ms - 1000)
         await self._remote.seek(pid, max(0, target))

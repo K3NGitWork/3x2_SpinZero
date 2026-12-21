@@ -2,31 +2,31 @@
 
 A Music Assistant speaker and pocket remote for the M5Stack CardputerZero.
 
-SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assistant can stream to it in sync with your other speakers. Version 2 also makes it a remote for every Music Assistant room: pick a room, browse and search the library, edit the queue and set the sound, all from the keyboard. Home Assistant support (version 1) is gone.
+SpinZero is a [Sendspin](https://www.sendspin-audio.com/) player, so Music Assistant can stream to it in sync with your other speakers. Version 2 also makes it a remote for every Music Assistant player and group: pick a player, browse and search the library, edit the queue and set the sound, all from the keyboard. Home Assistant support (version 1) is gone.
 
 | | |
 | --- | --- |
 | ![Now Playing](docs/screenshots/03_now_playing.png) | ![Library](docs/screenshots/24_library_root.png) |
-| ![Queue](docs/screenshots/31_queue.png) | ![Rooms](docs/screenshots/22_rooms.png) |
+| ![Queue](docs/screenshots/31_queue.png) | ![Players](docs/screenshots/22_players.png) |
 | ![Sound](docs/screenshots/35_sound.png) | ![Help](docs/screenshots/10_help_now.png) |
 
 ## Keys
 
 The keys under the screen match the icons drawn above them.
 
-Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Rooms, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Rooms and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active room*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Rooms.
+Five screens sit in a carousel: Now Playing (the start screen), Queue, Sound, Players, Library. 9 (or Tab) moves right and 3 left, wrapping around, so Library sits left of Now Playing; Fn+1 to Fn+5 jump straight to Library, Now Playing, Queue, Players and Sound (Fn+2 is Now Playing), and "/" opens the Library for search. Now Playing, transport and volume follow the *active player*, shown in the status bar: this device by default, or any Music Assistant player or group picked on Players.
 
 A small tag at the end of a library row, a queue row and the artist line on Now Playing says where the music comes from: LOCAL for your own files, or the service (PLEX, SPOT, TIDAL, QOBZ, YT and so on). When a track is in several places, local files and media servers win; in the queue it is the stream Music Assistant picked.
 
-| Key | Rooms |
+| Key | Players |
 | --- | --- |
 | 4 / 6 | select up / down |
-| 5, Enter | make the selected room active |
+| 5, Enter | make the selected player active |
 | hold 5 | move the music here (it becomes active) |
-| 7 / 8 | volume of the selected row (group volume on a group, the room's own volume on a member) |
+| 7 / 8 | volume of the selected row (group volume on a group, the player's own volume on a member) |
 | Right / Left | open / close a group |
 | Fn+L / Fn+M | page up / down |
-| P, M | play/pause, mute the selected room |
+| P, M | play/pause, mute the selected player |
 
 | Key | Library |
 | --- | --- |
@@ -40,7 +40,7 @@ A small tag at the end of a library row, a queue row and the artist line on Now 
 | / | search, from any screen; type, then Enter or Down for the results |
 | Backspace, Esc | one level back (Esc at the top: Now Playing) |
 
-| Key | Queue (the active room's) |
+| Key | Queue (the active player's) |
 | --- | --- |
 | 4 / 6 | select up / down |
 | Fn+L / Fn+M | page up / down |
@@ -51,7 +51,7 @@ A small tag at the end of a library row, a queue row and the artist line on Now 
 
 Played tracks are dimmed and the current one is orange; only the tracks after it can be moved or removed (a Music Assistant rule).
 
-| Key | Sound (the active room's) |
+| Key | Sound (the active player's) |
 | --- | --- |
 | 4 / 6 | select a row |
 | Left / Right (Z / C) | change it: bass and treble -10 to +10 dB, balance L10 to R10, loudness on / off; on a group's Speaker row, the member to set |
@@ -160,12 +160,12 @@ pytest
 | --- | --- |
 | `spinzero/main.py` | entry point, key dispatch, dimming, shutdown |
 | `spinzero/sendspin_client.py` | Sendspin player and controller (Music Assistant) |
-| `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token, rooms, commands for other rooms |
-| `spinzero/rooms.py` | Rooms screen: rows, selection and actions |
+| `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token, players, commands for other players |
+| `spinzero/players.py` | Players screen: rows, selection and actions |
 | `spinzero/library.py`, `pins.py` | Library screen: drill-down, paging, search; pins kept on this device |
 | `spinzero/queue.py` | Queue screen: the loaded window around the current track, play, move, remove, undo |
 | `spinzero/sound.py` | Sound screen: bass, treble, balance, loudness in Music Assistant's DSP chain |
-| `spinzero/control.py` | sends transport and volume to the active room (Sendspin or the API) |
+| `spinzero/control.py` | sends transport and volume to the active player (Sendspin or the API) |
 | `spinzero/ui.py`, `render.py` | screens and drawing |
 | `spinzero/display.py` | framebuffer, window and headless displays |
 | `spinzero/input.py`, `keymap.py` | keyboard, headphone jack, battery; key bindings |

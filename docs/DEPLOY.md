@@ -93,7 +93,7 @@ The build has only run in a cloud container so far. These need a check on a real
 - That the launcher hands over the framebuffer and keyboard cleanly, and takes them back on exit.
 - Audio through PipeWire to the ES8389 at low latency, the codec mixer control names (see "Audio levels" above), and multi-room sync.
 - Group permissions on the stock image (`input`, `video`, backlight writes).
-- The Music Assistant API against a real server: `music-assistant-client` 1.10.0 is pinned and has not yet been tried against a live server, so check login, rooms, library, queue edits and sound with your server version.
+- The Music Assistant API against a real server: `music-assistant-client` 1.10.0 is pinned and has not yet been tried against a live server, so check login, players, library, queue edits and sound with your server version.
 - Sound: whether a non-admin Music Assistant account may change DSP settings (otherwise the screen shows "Needs a Music Assistant admin account"), and how long the stream drops out when a setting is saved.
 - Long queues and libraries (a 1,000-track playlist) on the CardputerZero's CPU.
 - Titles in Japanese, Chinese or Korean: the app draws with DejaVu Sans, which has no CJK glyphs, so such titles show boxes until a CJK font fallback is added.

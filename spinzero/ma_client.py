@@ -1,8 +1,8 @@
 """Music Assistant API client: finding the server, logging in, staying connected.
 
 Sendspin makes SpinZero a speaker; this connection makes it a remote: it keeps
-``AppState.rooms`` in step with every Music Assistant player and sends
-transport and volume commands to rooms other than this one, and serves the
+``AppState.players`` in step with every Music Assistant player and sends
+transport and volume commands to players other than this one, and serves the
 Library, Queue and Sound screens. It runs beside the Sendspin
 client in the same event loop. Playback on this device never depends on it:
 when the API is down, Sendspin keeps playing.
@@ -34,7 +34,7 @@ from .library import FILTERS, PAGE, PROVIDER_ORDER, LibItem, album_actions, all_
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore, looks_like_home_assistant_token
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings, merge_dsp, settings_from_dsp
-from .state import AppState, Room
+from .state import AppState, Player
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ class MAService:
         self._connected = False
         self._base_url = ""  # the server URL in use, for relative image paths
         self._unpaged: dict[tuple[str, ...], list[Any]] = {}  # see _page
-        # Told about every update: None after the rooms changed, a queue id when that queue's tracks changed.
+        # Told about every update: None after the players changed, a queue id when that queue's tracks changed.
         self.on_update: Callable[[str | None], None] | None = None
 
     # -- lifecycle -------------------------------------------------------
@@ -303,7 +303,7 @@ class MAService:
                 client.subscribe(self._on_dsp, EventType.PLAYER_DSP_CONFIG_UPDATED),
             ]
             self._state.update(api_status="connected", api_error=None)
-            self._sync_rooms()
+            self._sync_players()
             images = asyncio.create_task(self._fetch_images())
             try:
                 await listen
@@ -313,11 +313,11 @@ class MAService:
                     with contextlib.suppress(Exception):
                         unsub()
         finally:
-            if self._state.rooms:
+            if self._state.players:
                 s = self._state
                 if not s.active_is_self:
                     s.show_toast(f"Lost Music Assistant · now on {s.player_name}", problem=True)
-                s.rooms = {}  # the active room falls back to this device until we are back
+                s.players = {}  # the active player falls back to this device until we are back
                 s.touch()
             waiter.cancel()
             if not listen.done():
@@ -339,10 +339,10 @@ class MAService:
         if stored.url != url or stored.token != keep_token:
             self._store.save(StoredLogin(url=url, token=keep_token, username=stored.username))
 
-    # -- rooms -------------------------------------------------------------
+    # -- players -------------------------------------------------------------
 
     def _on_change(self, _event: Any) -> None:
-        self._sync_rooms()
+        self._sync_players()
 
     def _on_dsp(self, event: Any) -> None:
         if self.on_update is not None:
@@ -352,33 +352,33 @@ class MAService:
         if self.on_update is not None:
             self.on_update(getattr(event, "object_id", None))
 
-    def _sync_rooms(self) -> None:
+    def _sync_players(self) -> None:
         client = self._client
         if client is None:
             return
         queues = {q.queue_id: q for q in client.player_queues.player_queues}
-        rooms: dict[str, Room] = {}
-        for player in client.players.players:
-            room = room_from_player(player, queues, self._absolute)
-            if room is not None:
-                rooms[room.player_id] = room
-        self._state.rooms = rooms
-        self._check_active_room()
+        players: dict[str, Player] = {}
+        for ma_player in client.players.players:
+            player = player_from_ma(ma_player, queues, self._absolute)
+            if player is not None:
+                players[player.player_id] = player
+        self._state.players = players
+        self._check_active_player()
         self._state.touch()
         if self.on_update is not None:
             self.on_update(None)
 
-    def _check_active_room(self) -> None:
-        """An active room that left or went offline falls back to this device, with a toast."""
+    def _check_active_player(self) -> None:
+        """An active player that left or went offline falls back to this device, with a toast."""
         s = self._state
         pid = s.active_player_id
-        if pid is None or pid == s.self_room_id:
+        if pid is None or pid == s.self_ma_player_id:
             return
-        room = s.rooms.get(pid)
-        if room is not None and room.available:
+        player = s.players.get(pid)
+        if player is not None and player.available:
             return
         s.active_player_id = None
-        s.show_toast(f"{room.name if room else 'Room'} offline · now on {s.player_name}", problem=True)
+        s.show_toast(f"{player.name if player else 'Player'} offline · now on {s.player_name}", problem=True)
 
     def _absolute(self, url: str | None) -> str | None:
         if not url:
@@ -388,7 +388,7 @@ class MAService:
         return url
 
     async def _fetch_images(self) -> None:
-        """Fetch covers the UI asked for (other rooms' art), one at a time."""
+        """Fetch covers the UI asked for (other players' art), one at a time."""
         cache = self._state.images
         while True:
             await cache.event.wait()
@@ -419,12 +419,12 @@ class MAService:
             return None
         return await asyncio.to_thread(decode_image, data, size)
 
-    # -- commands for other rooms -------------------------------------------
+    # -- commands for other players -------------------------------------------
 
     def _queue_id(self, player_id: str) -> str:
         """The queue that plays in ``player_id`` (its leader's, when it is synced)."""
-        room = self._state.queue_room(player_id)
-        return room.queue_key if room is not None else player_id
+        player = self._state.queue_player(player_id)
+        return player.queue_key if player is not None else player_id
 
     async def _call(self, name: str, *args: Any, **kwargs: Any) -> bool:
         """Send a command; a refused one is logged and toasted, never raised into the key handler."""
@@ -454,28 +454,28 @@ class MAService:
         await self._call("player_queues.previous", self._queue_id(player_id))
 
     async def set_volume(self, player_id: str, volume: int, *, group: bool | None = None) -> None:
-        """Volume of a room; ``group`` picks group or own volume (default: group volume for a group)."""
-        room = self._state.rooms.get(player_id)
+        """Volume of a player; ``group`` picks group or own volume (default: group volume for a group)."""
+        player = self._state.players.get(player_id)
         if group is None:
-            group = room is not None and room.uses_group_volume
+            group = player is not None and player.uses_group_volume
         if group:
-            if room is not None:
-                room.group_volume, room.group_muted = volume, False  # optimistic; the next player event confirms
+            if player is not None:
+                player.group_volume, player.group_muted = volume, False  # optimistic; the next player event confirms
                 self._state.touch()
             await self._call("players.group_volume", player_id, volume)
             return
-        if room is not None:
-            room.volume, room.muted = volume, False
+        if player is not None:
+            player.volume, player.muted = volume, False
             self._state.touch()
         await self._call("players.volume_set", player_id, volume)
 
     async def set_mute(self, player_id: str, muted: bool, *, group: bool | None = None) -> None:
-        room = self._state.rooms.get(player_id)
+        player = self._state.players.get(player_id)
         if group is None:
-            group = room is not None and room.uses_group_volume
-        if group and self._schema() < GROUP_MUTE_SCHEMA and room is not None and room.members:
+            group = player is not None and player.uses_group_volume
+        if group and self._schema() < GROUP_MUTE_SCHEMA and player is not None and player.members:
             # older servers have no group mute: mute every member instead
-            for member in room.members:
+            for member in player.members:
                 await self._call("players.volume_mute", member, muted)
         elif group:
             await self._call("players.group_volume_mute", player_id, muted)
@@ -494,7 +494,7 @@ class MAService:
         await self._call("player_queues.seek", self._queue_id(player_id), position_ms // 1000)
 
     async def transfer(self, source_player_id: str, target_player_id: str) -> bool:
-        """Move the queue (and position) playing in one room to another. True when sent."""
+        """Move the queue (and position) playing in one player to another. True when sent."""
         if self._queue_id(source_player_id) == self._queue_id(target_player_id):
             self._state.show_toast("Already playing here")  # e.g. a member of the group that plays it
             return False
@@ -621,7 +621,7 @@ class MAService:
         return out
 
     async def play(self, player_id: str, item: LibItem, option: str, *, shuffle: bool = False) -> bool:
-        """Play ``item`` in a room: replace (play now), next, or add (end of the queue)."""
+        """Play ``item`` in a player: replace (play now), next, or add (end of the queue)."""
         from music_assistant_models.enums import QueueOption
 
         target = self._queue_id(player_id)
@@ -715,8 +715,8 @@ def _enum(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
 
-def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[str | None], str | None]) -> Room | None:
-    """A Room from a Music Assistant Player (None for players the UI should not list)."""
+def player_from_ma(player: Any, queues: dict[str, Any], absolute: Callable[[str | None], str | None]) -> Player | None:
+    """A Player from a Music Assistant Player (None for players the UI should not list)."""
     ptype = _enum(getattr(player, "type", "player"))
     if not getattr(player, "enabled", True) or getattr(player, "hide_in_ui", False) or ptype in ("protocol", "display"):
         return None
@@ -742,7 +742,7 @@ def room_from_player(player: Any, queues: dict[str, Any], absolute: Callable[[st
     else:  # another source (AirPlay, Spotify Connect…): the scheme of what plays, spotify://track/…
         uri = str(getattr(media, "uri", "") or "")
         provider = uri.split("://")[0] if "://" in uri and not uri.startswith(("http", "library")) else ""
-    return Room(
+    return Player(
         player_id=player.player_id,
         name=str(player.name),
         is_group_player=ptype == "group",

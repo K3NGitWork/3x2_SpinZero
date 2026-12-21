@@ -5,7 +5,7 @@ import time
 
 from spinzero.keymap import Action, hold_action, lookup
 from spinzero.ma_client import queue_row_from_ma
-from spinzero.mock import KITCHEN_CURRENT, KITCHEN_QUEUE_LEN, MOCK_SELF_ID, MockMA, mock_rooms
+from spinzero.mock import KITCHEN_CURRENT, KITCHEN_QUEUE_LEN, MOCK_SELF_ID, MockMA, mock_players
 from spinzero.queue import QueueList, QueueRow, QueueScreen
 from spinzero.state import AppState
 
@@ -13,7 +13,7 @@ from spinzero.state import AppState
 def _screen(active: str | None = "kitchen") -> tuple[AppState, QueueScreen, MockMA]:
     s = AppState()
     s.update(api_status="connected", self_player_id=MOCK_SELF_ID, active_player_id=active, view="queue")
-    s.rooms = mock_rooms()
+    s.players = mock_players()
     remote = MockMA(s)
     screen = QueueScreen(s, remote)
     remote.on_update = screen.sync
@@ -88,8 +88,8 @@ def test_play_from_here_and_play_next():
         assert s.queue.row(KITCHEN_CURRENT + 1) == target
         screen.move(-2)  # the selection stayed where it was: back to the track that now plays next
         await screen.select()
-        assert s.rooms["kitchen"].queue_index == KITCHEN_CURRENT + 1
-        assert s.rooms["kitchen"].title == target.title
+        assert s.players["kitchen"].queue_index == KITCHEN_CURRENT + 1
+        assert s.players["kitchen"].title == target.title
 
     asyncio.run(run())
 
@@ -193,7 +193,7 @@ def test_changes_elsewhere_reload_the_rows():
     asyncio.run(run())
 
 
-def test_another_room_shows_its_own_queue():
+def test_another_player_shows_its_own_queue():
     async def run():
         s, screen, _ = _screen()
         screen.open()

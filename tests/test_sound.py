@@ -6,7 +6,7 @@ from music_assistant_models.dsp import DSPConfig, GainFilter, ToneControlFilter
 
 from spinzero import sound
 from spinzero.keymap import Action, lookup
-from spinzero.mock import MOCK_SELF_ID, MockMA, mock_rooms
+from spinzero.mock import MOCK_SELF_ID, MockMA, mock_players
 from spinzero.sound import SoundScreen, SoundSettings, format_balance, format_db, merge_dsp, settings_from_dsp, speaker_rows
 from spinzero.state import AppState
 
@@ -14,7 +14,7 @@ from spinzero.state import AppState
 def _screen(active: str | None = "kitchen") -> tuple[AppState, SoundScreen, MockMA]:
     s = AppState()
     s.update(api_status="connected", self_player_id=MOCK_SELF_ID, active_player_id=active, view="sound")
-    s.rooms = mock_rooms()
+    s.players = mock_players()
     remote = MockMA(s)
     return s, SoundScreen(s, remote), remote
 
@@ -104,7 +104,7 @@ def test_speaker_row_switches_the_member():
 def test_not_an_admin_locks_the_screen():
     async def run():
         s, screen, _ = _screen()
-        s.rooms["office"].available = True
+        s.players["office"].available = True
         s.active_player_id = "office"
         screen.open()
         await _settle()

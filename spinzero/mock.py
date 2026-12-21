@@ -17,7 +17,7 @@ from .control import REPEAT_CYCLE
 from .library import FILTERS, LibItem, album_actions, all_tracks_row
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings
-from .state import ART_PX, COVER_PX, AppState, Room, clamp_volume, progress
+from .state import ART_PX, COVER_PX, AppState, Player, clamp_volume, progress
 
 logger = logging.getLogger(__name__)
 
@@ -132,23 +132,23 @@ class MockSendspin:
 MOCK_SELF_ID = "spinzero-mock"
 
 
-def mock_rooms() -> dict[str, Room]:
-    """Five rooms: this device, a playing kitchen, a synced pair, an idle and an offline room."""
+def mock_players() -> dict[str, Player]:
+    """Five players: this device, a playing kitchen, a synced pair, an idle and an offline player."""
     now = time.monotonic()
     title, artist, _album, duration, _colors = TRACKS[1]
-    rooms = [
-        Room(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS), provider="filesystem_local"),
-        Room("kitchen", "Kitchen", playback="playing", volume=35, queue_id="kitchen", title=title, artist=artist,
+    players = [
+        Player(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS), provider="filesystem_local"),
+        Player("kitchen", "Kitchen", playback="playing", volume=35, queue_id="kitchen", title=title, artist=artist,
              image_url="mock://1", duration_ms=duration, elapsed_ms=95_000, elapsed_at=now, shuffle=True,
              queue_index=KITCHEN_CURRENT, queue_size=KITCHEN_QUEUE_LEN, provider="plex"),
-        Room("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
+        Player("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
              title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now,
              provider="spotify"),
-        Room("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
-        Room("bedroom", "Bedroom", volume=20, powered=False),
-        Room("office", "Office", available=False),
+        Player("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
+        Player("bedroom", "Bedroom", volume=20, powered=False),
+        Player("office", "Office", available=False),
     ]
-    return {r.player_id: r for r in rooms}
+    return {r.player_id: r for r in players}
 
 
 # The kitchen's queue: 48 tracks, the 12th plays (TRACKS[1], what the kitchen shows on Now Playing).
@@ -164,7 +164,7 @@ KITCHEN_CURRENT = 11
 
 
 def mock_queue(player_id: str) -> list[QueueRow]:
-    """A mock room's queue: the kitchen's long one, or this device's three tracks."""
+    """A mock player's queue: the kitchen's long one, or this device's three tracks."""
     if player_id == MOCK_SELF_ID:
         return [QueueRow(f"self-{i}", t[0], t[1], t[3] // 1000, f"mock://track/{t[0]}", "filesystem_local") for i, t in enumerate(TRACKS)]
     if player_id != "kitchen":
@@ -216,7 +216,7 @@ def mock_library() -> dict[str, list[LibItem]]:
 
 
 class MockMA:
-    """Pretends to be the Music Assistant API: connects after a short delay, then serves five rooms."""
+    """Pretends to be the Music Assistant API: connects after a short delay, then serves five players."""
 
     def __init__(self, state: AppState, *, startup_delay_s: float = 1.0) -> None:
         self._state = state
@@ -228,7 +228,7 @@ class MockMA:
         self.on_update: Callable[[str | None], None] | None = None
 
     def _updated(self, queue_id: str | None = None) -> None:
-        """Like Music Assistant's events: the rooms (None) or one queue's tracks changed."""
+        """Like Music Assistant's events: the players (None) or one queue's tracks changed."""
         self._state.touch()
         if self.on_update is not None:
             self.on_update(queue_id)
@@ -238,7 +238,7 @@ class MockMA:
         s.update(api_status="connecting", server_host="192.168.1.20", self_player_id=MOCK_SELF_ID)
         await asyncio.sleep(self._delay)
         load_mock_covers(s)
-        s.rooms = mock_rooms()
+        s.players = mock_players()
         s.update(api_status="connected", api_error=None)
         self._updated()
         while True:
@@ -256,29 +256,29 @@ class MockMA:
     async def shutdown(self) -> None:
         return None
 
-    # -- commands for other rooms (same signatures as MAService) --------------
+    # -- commands for other players (same signatures as MAService) --------------
 
-    def _room(self, player_id: str) -> Room:
-        return self._state.rooms[player_id]
+    def _player(self, player_id: str) -> Player:
+        return self._state.players[player_id]
 
     async def play_pause(self, player_id: str) -> None:
-        room = self._room(player_id)
-        room.set_elapsed(room.position_ms())
-        room.playback = "paused" if room.playback == "playing" else "playing"
+        player = self._player(player_id)
+        player.set_elapsed(player.position_ms())
+        player.playback = "paused" if player.playback == "playing" else "playing"
         self._state.touch()
 
     async def _skip(self, player_id: str, step: int) -> None:
-        room = self._room(player_id)
+        player = self._player(player_id)
         rows = self._queues.get(player_id)
-        if rows and room.queue_index is not None:
-            room.queue_index = max(0, min(len(rows) - 1, room.queue_index + step))
-            self._set_current(room, rows[room.queue_index])
+        if rows and player.queue_index is not None:
+            player.queue_index = max(0, min(len(rows) - 1, player.queue_index + step))
+            self._set_current(player, rows[player.queue_index])
             return
-        index = next((i for i, t in enumerate(TRACKS) if t[0] == room.title), -1)
+        index = next((i for i, t in enumerate(TRACKS) if t[0] == player.title), -1)
         title, artist, _album, duration, _colors = TRACKS[(index + step) % len(TRACKS)]
-        room.title, room.artist, room.duration_ms = title, artist, duration
-        room.image_url = f"mock://{(index + step) % len(TRACKS)}"
-        room.set_elapsed(0)
+        player.title, player.artist, player.duration_ms = title, artist, duration
+        player.image_url = f"mock://{(index + step) % len(TRACKS)}"
+        player.set_elapsed(0)
         self._state.touch()
 
     async def next_track(self, player_id: str) -> None:
@@ -288,40 +288,40 @@ class MockMA:
         await self._skip(player_id, -1)
 
     async def set_volume(self, player_id: str, volume: int, *, group: bool | None = None) -> None:
-        room = self._room(player_id)
-        if group if group is not None else room.uses_group_volume:
-            room.group_volume, room.group_muted = volume, False
+        player = self._player(player_id)
+        if group if group is not None else player.uses_group_volume:
+            player.group_volume, player.group_muted = volume, False
         else:
-            room.volume, room.muted = volume, False
+            player.volume, player.muted = volume, False
         self._state.touch()
 
     async def set_mute(self, player_id: str, muted: bool, *, group: bool | None = None) -> None:
-        room = self._room(player_id)
-        if group if group is not None else room.uses_group_volume:
-            room.group_muted = muted
+        player = self._player(player_id)
+        if group if group is not None else player.uses_group_volume:
+            player.group_muted = muted
         else:
-            room.muted = muted
+            player.muted = muted
         self._state.touch()
 
     async def set_shuffle(self, player_id: str, enabled: bool) -> None:
-        self._room(player_id).shuffle = enabled
+        self._player(player_id).shuffle = enabled
         self._state.touch()
 
     async def set_repeat(self, player_id: str, mode: str) -> None:
-        self._room(player_id).repeat = mode  # type: ignore[assignment]
+        self._player(player_id).repeat = mode  # type: ignore[assignment]
         self._state.touch()
 
     async def transfer(self, source_player_id: str, target_player_id: str) -> bool:
-        rooms = self._state.rooms
+        players = self._state.players
         def leader(pid: str) -> str:
-            return rooms[pid].synced_to or pid
+            return players[pid].synced_to or pid
 
         if leader(source_player_id) == leader(target_player_id):
             self._state.show_toast("Already playing here")
             return False
-        source, target = rooms[source_player_id], rooms[target_player_id]
+        source, target = players[source_player_id], players[target_player_id]
         s = self._state
-        if source_player_id == s.self_room_id:  # this device plays what Sendspin says
+        if source_player_id == s.self_ma_player_id:  # this device plays what Sendspin says
             source.title, source.artist, source.duration_ms = s.title, s.artist, s.duration_ms
             source.set_elapsed(s.position_ms())
             source.playback = s.playback
@@ -374,24 +374,24 @@ class MockMA:
 
     async def play(self, player_id: str, item: LibItem, option: str, *, shuffle: bool = False) -> bool:
         if option == "replace" and item.media_type == "track":
-            room = self._room(player_id)
-            room.title, room.artist = item.title, item.subtitle.split(" · ")[0]
-            room.image_url, room.playback = item.image_url, "playing"
-            room.set_elapsed(0)
-            room.duration_ms = 200_000
+            player = self._player(player_id)
+            player.title, player.artist = item.title, item.subtitle.split(" · ")[0]
+            player.image_url, player.playback = item.image_url, "playing"
+            player.set_elapsed(0)
+            player.duration_ms = 200_000
             self._state.touch()
         return True
 
     # -- queue -------------------------------------------------------------------
 
-    def _set_current(self, room: Room, row: QueueRow) -> None:
-        room.title, room.artist, room.duration_ms = row.title, row.subtitle, row.duration_s * 1000
-        room.set_elapsed(0)
-        room.playback = "playing"
+    def _set_current(self, player: Player, row: QueueRow) -> None:
+        player.title, player.artist, player.duration_ms = row.title, row.subtitle, row.duration_s * 1000
+        player.set_elapsed(0)
+        player.playback = "playing"
         self._updated()
 
-    def _queue(self, queue_id: str) -> tuple[Room, list[QueueRow]]:
-        return self._room(queue_id), self._queues.setdefault(queue_id, [])
+    def _queue(self, queue_id: str) -> tuple[Player, list[QueueRow]]:
+        return self._player(queue_id), self._queues.setdefault(queue_id, [])
 
     def _index(self, rows: list[QueueRow], item_id: str) -> int | None:
         index = next((i for i, r in enumerate(rows) if r.item_id == item_id), None)
@@ -404,20 +404,20 @@ class MockMA:
         return self._queues.get(queue_id, [])[offset : offset + limit]
 
     async def queue_play(self, queue_id: str, item_id: str) -> bool:
-        room, rows = self._queue(queue_id)
+        player, rows = self._queue(queue_id)
         index = self._index(rows, item_id)
         if index is None:
             return False
-        room.queue_index = index
-        self._set_current(room, rows[index])
+        player.queue_index = index
+        self._set_current(player, rows[index])
         return True
 
     async def queue_move(self, queue_id: str, item_id: str, shift: int) -> bool:
-        room, rows = self._queue(queue_id)
+        player, rows = self._queue(queue_id)
         frm = self._index(rows, item_id)
         if frm is None:
             return False
-        cur = room.queue_index or 0
+        cur = player.queue_index or 0
         to = cur + 1 if shift == 0 else frm + shift
         if frm <= cur or not cur < to < len(rows):
             self._state.show_toast("Music Assistant refused that", problem=True)
@@ -427,22 +427,22 @@ class MockMA:
         return True
 
     async def queue_remove(self, queue_id: str, item_id: str) -> bool:
-        room, rows = self._queue(queue_id)
+        player, rows = self._queue(queue_id)
         index = self._index(rows, item_id)
         if index is None:
             return False
         del rows[index]
-        room.queue_size = len(rows)
+        player.queue_size = len(rows)
         self._updated(queue_id)
         return True
 
     async def queue_add_next(self, queue_id: str, uri: str) -> bool:
-        room, rows = self._queue(queue_id)
+        player, rows = self._queue(queue_id)
         found = next((i for items in mock_library().values() for i in items if i.uri == uri), None)
         title = found.title if found else uri.rsplit("/", 1)[-1]
         self._next_id += 1
-        rows.insert((room.queue_index or 0) + 1, QueueRow(f"new{self._next_id}", title, "", MOCK_TRACK_S, uri))
-        room.queue_size = len(rows)
+        rows.insert((player.queue_index or 0) + 1, QueueRow(f"new{self._next_id}", title, "", MOCK_TRACK_S, uri))
+        player.queue_size = len(rows)
         self._updated(queue_id)
         return True
 
@@ -460,6 +460,6 @@ class MockMA:
         self._updated(f"{DSP_CHANGED}{player_id}")
 
     async def seek(self, player_id: str, position_ms: int) -> None:
-        room = self._room(player_id)
-        room.set_elapsed(position_ms)
+        player = self._player(player_id)
+        player.set_elapsed(position_ms)
         self._state.touch()

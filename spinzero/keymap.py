@@ -8,7 +8,7 @@ tracking except Ctrl.
 Layout (matches the design and the M5 guideline):
 
 - 3 / 9: previous / next screen (edge tabs, wrapping); Tab: next screen;
-  Fn+1 to Fn+5 (F1 to F5): jump to Library, Now Playing, Queue, Rooms, Sound
+  Fn+1 to Fn+5 (F1 to F5): jump to Library, Now Playing, Queue, Players, Sound
   (Fn+2 is Now Playing, the start screen);
   "/": search (the Library)
 - 4 5 6: the main three actions of the screen; 5 is always the main action.
@@ -44,7 +44,7 @@ class Action(Enum):
     BACK = "back"  # Esc short press
     RECONNECT = "reconnect"
     SEARCH = "search"
-    GO_ROOMS = "go_rooms"
+    GO_PLAYERS = "go_players"
     GO_LIBRARY = "go_library"
     GO_NOW = "go_now"
     GO_QUEUE = "go_queue"
@@ -54,7 +54,7 @@ class Action(Enum):
     PAGE_UP = "page_up"
     PAGE_DOWN = "page_down"
     SELECT = "select"  # 5 / Enter on a list
-    # Rooms
+    # Players
     MAKE_ACTIVE = "make_active"
     MOVE_HERE = "move_here"
     ROW_PLAY_PAUSE = "row_play_pause"
@@ -82,7 +82,7 @@ class Action(Enum):
 
 
 GO_VIEW: dict[Action, View] = {
-    Action.GO_ROOMS: "rooms",
+    Action.GO_PLAYERS: "players",
     Action.GO_LIBRARY: "library",
     Action.GO_NOW: "now",
     Action.GO_QUEUE: "queue",
@@ -118,7 +118,7 @@ GLOBAL: dict[str, Action] = {
     "KEY_F1": Action.GO_LIBRARY,
     "KEY_F2": Action.GO_NOW,
     "KEY_F3": Action.GO_QUEUE,
-    "KEY_F4": Action.GO_ROOMS,
+    "KEY_F4": Action.GO_PLAYERS,
     "KEY_F5": Action.GO_SOUND,
 }
 
@@ -137,7 +137,7 @@ NOW_PLAYING: dict[str, Action] = {
     "KEY_X": Action.VOL_DOWN,
 }
 
-# Every list screen (Rooms, Library, Queue, Sound). Each screen adds its own keys.
+# Every list screen (Players, Library, Queue, Sound). Each screen adds its own keys.
 LIST: dict[str, Action] = {
     "KEY_4": Action.SELECT_UP,
     "KEY_6": Action.SELECT_DOWN,
@@ -151,8 +151,8 @@ LIST: dict[str, Action] = {
     "KEY_PAGEDOWN": Action.PAGE_DOWN,  # Fn+M
 }
 
-# Rooms: 7 / 8 and M act on the selected row, not the active room.
-ROOMS: dict[str, Action] = {
+# Players: 7 / 8 and M act on the selected row, not the active player.
+PLAYERS: dict[str, Action] = {
     **LIST,
     "KEY_5": Action.MAKE_ACTIVE,
     "KEY_ENTER": Action.MAKE_ACTIVE,
@@ -203,14 +203,14 @@ SOUND: dict[str, Action] = {
 
 SCREENS: dict[View, dict[str, Action]] = {
     "now": NOW_PLAYING,
-    "rooms": ROOMS,
+    "players": PLAYERS,
     "library": LIBRARY,
     "queue": QUEUE,
     "sound": SOUND,
 }
 
 # Screens where holding 5 does something (the key bar shows an orange badge on 5).
-HOLD: dict[View, Action] = {"rooms": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE, "queue": Action.PICK_UP}
+HOLD: dict[View, Action] = {"players": Action.MOVE_HERE, "library": Action.ADD_TO_QUEUE, "queue": Action.PICK_UP}
 
 # Actions that follow key auto-repeat while held.
 REPEATABLE = {
@@ -295,9 +295,9 @@ HELP_PAGES: dict[View, tuple[HelpRows, HelpRows]] = {
         (("N", "PLAY NEXT"), ("U", "UNDO"), ("7 / 8", "VOLUME"), ("FN+L/M", "PAGE"),
          ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"), ("FN+H", "CLOSE")),
     ),
-    "rooms": (
+    "players": (
         (("4 / 6", "SELECT"), ("5 ENTER", "MAKE ACTIVE"), ("HOLD 5", "MOVE HERE"), ("P", "PLAY/PAUSE"),
-         ("7 / 8", "ROOM VOL"), ("M", "MUTE ROOM"), ("Z / C", "FOLD GROUP")),
+         ("7 / 8", "PLAYER VOL"), ("M", "MUTE PLAYER"), ("Z / C", "FOLD GROUP")),
         (("3/9 TAB", "SCREENS"), ("FN+L/M", "PAGE"), ("ESC", "NOW PLAYING"), ("FN+1…5", "JUMP TO"),
          ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),

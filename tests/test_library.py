@@ -6,7 +6,7 @@ import time
 from spinzero.input import KeyEvent
 from spinzero.keymap import Action, hold_action, lookup
 from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, crumb, fit_top, is_pinned, root_page, window, with_headings
-from spinzero.mock import MOCK_SELF_ID, MockMA, mock_library, mock_rooms
+from spinzero.mock import MOCK_SELF_ID, MockMA, mock_library, mock_players
 from spinzero.pins import MAX_PINS, PinStore
 from spinzero.state import AppState
 
@@ -14,7 +14,7 @@ from spinzero.state import AppState
 def _state(active: str | None = None) -> AppState:
     s = AppState()
     s.update(api_status="connected", self_player_id=MOCK_SELF_ID, active_player_id=active, view="library")
-    s.rooms = mock_rooms()
+    s.players = mock_players()
     return s
 
 
@@ -93,7 +93,7 @@ def test_open_an_album_and_play_its_rows(tmp_path):
         assert screen.page.selected == 1 and screen.page.top == 0
         _select_title(screen, "Neon Fern")
         await screen.select()  # a track plays now, replacing the queue
-        assert s.rooms["kitchen"].title == "Neon Fern"
+        assert s.players["kitchen"].title == "Neon Fern"
         assert _toast(s) == "Playing in Kitchen"
         await screen.add_to_queue()
         assert _toast(s) == "Added to queue · Kitchen"
@@ -125,7 +125,7 @@ def test_this_device_plays_through_its_music_assistant_player(tmp_path):
     asyncio.run(screen.select())
     assert calls == [(MOCK_SELF_ID, "Low Tide", "replace", True)]
 
-    s.rooms.pop(MOCK_SELF_ID)  # not in Music Assistant yet
+    s.players.pop(MOCK_SELF_ID)  # not in Music Assistant yet
     asyncio.run(screen.select())
     assert len(calls) == 1 and "is not in Music Assistant yet" in _toast(s)
 

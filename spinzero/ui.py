@@ -31,6 +31,7 @@ from .library import (
     provider_tag,
     root_page,
 )
+from .players import VISIBLE_ROWS, PlayerRow, build_rows, group_label, selected_index, visible_top
 from .queue import QueueList, QueueRow
 from .render import (
     BG,
@@ -52,10 +53,9 @@ from .render import (
     ellipsize,
     font,
 )
-from .rooms import VISIBLE_ROWS, RoomRow, build_rows, group_label, selected_index, visible_top
 from .sound import BALANCE_STEPS, SOUND_ROWS, TONE_DB, SoundSettings, format_balance, format_db, speaker_rows
 from .splash import ARM_FRAMES
-from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, Room, format_time, view_step
+from .state import COVER_PX, TAB_LABELS, VIEW_TITLES, VIEWS, AppState, NowPlaying, Player, format_time, view_step
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ MARQUEE_SPEED = 30.0  # px/s
 MARQUEE_PAUSE_S = 2.0
 TITLE_X, TITLE_W = 120, 192
 CONFIG_PATH_TEXT = "~/.config/SpinZero/config.yaml"
-ROOM_MAX_W, ROOM_MIN_W = 62, 46  # the active room's name in the status bar; it gives way a little to the title
+PLAYER_MAX_W, PLAYER_MIN_W = 62, 46  # the active player's name in the status bar; it gives way a little to the title
 LABEL_X = 41  # after the five carousel dots
 DOTS_X, DOTS_Y, DOT_STEP = 8, 6, 6  # the carousel dots
 TOAST_X, TOAST_Y, TOAST_W, TOAST_H = 8, 110, 304, 22
@@ -257,33 +257,33 @@ class Renderer:
         search: bool = False,
         now: float = 0.0,
     ) -> None:
-        """Where you are (five dots, then the title, a breadcrumb or the search field), the active room, status icons, clock."""
+        """Where you are (five dots, then the title, a breadcrumb or the search field), the active player, status icons, clock."""
         mono, sans = font("mono", 12), font("sans", 12)
         right_edge = self._status_right(c, s, wall) - 5
         if s.api_status == "error" and s.api_error:
             # Why the Music Assistant remote is not connected (the player itself may be fine).
             c.text(8, 0, ellipsize(s.api_error, mono, right_edge - 8), mono, RED, line_height=16, spacing=0.5)
             return
-        # the active room, right-aligned before the status icons; it gives way so the title fits
+        # the active player, right-aligned before the status icons; it gives way so the title fits
         if search:
             need = SEARCH_MIN_W
         elif trail is not None and trail[0] is not None:
             need = min(c.text_width(trail[1], mono), CRUMB_MAX_W) + 2 * c.text_width("‹", mono) + CRUMB_PARENT_MIN_W + 12
         else:
             need = c.text_width(trail[1] if trail else label, mono, 1)
-        room_w = max(ROOM_MIN_W, min(ROOM_MAX_W, right_edge - 14 - 8 - LABEL_X - need))
+        player_w = max(PLAYER_MIN_W, min(PLAYER_MAX_W, right_edge - 14 - 8 - LABEL_X - need))
         label_text, more = s.active_label, ""
         head, sep, tail = label_text.rpartition(" + ")
         if sep and tail.isdigit():  # Living r… +1: the count stays when the name is cut
             label_text, more = head, f"+{tail}"
         more_w = c.text_width(more, sans) + 4 if more else 0
-        name = ellipsize(label_text, sans, room_w - more_w)
-        room_x = right_edge - c.text_width(name, sans) - more_w - 14
-        c.icon(s.active_icon, 11, FG, room_x + 5.5, 8)
-        end = c.text(room_x + 14, 0, name, sans, FG, line_height=16)
+        name = ellipsize(label_text, sans, player_w - more_w)
+        player_x = right_edge - c.text_width(name, sans) - more_w - 14
+        c.icon(s.active_icon, 11, FG, player_x + 5.5, 8)
+        end = c.text(player_x + 14, 0, name, sans, FG, line_height=16)
         if more:
             c.text(end + 4, 0, more, sans, DIM, line_height=16)
-        left_end = room_x - 8
+        left_end = player_x - 8
         if search:
             self._search_field(c, s, left_end, now)
             return
@@ -423,7 +423,7 @@ class Renderer:
     def _toast(self, img: Image.Image, s: AppState, now: float) -> None:
         """A one-line inverted strip above the key bar for about 2 s; keys keep working.
 
-        Orange square = done, red = a problem. The part after " · " (usually the room) is grey,
+        Orange square = done, red = a problem. The part after " · " (usually the player) is grey,
         and the line along the bottom runs down while it shows.
         """
         text = s.toast_text(now)
@@ -504,7 +504,7 @@ class Renderer:
             x = c.text(TITLE_X, 114, "RECONNECTING", mono, RED, line_height=15, spacing=1)
             c.dots(x + 6, 121, RED, self._phase(now))
         else:
-            self._room_line(c, np, TITLE_X, 114, TITLE_W - dur_w - 8)
+            self._player_line(c, np, TITLE_X, 114, TITLE_W - dur_w - 8)
 
         if playing:
             self.animating = True  # the turntable spins and the position ticks
@@ -560,17 +560,17 @@ class Renderer:
             self._art_cache = (np.art_key, img)
         return img
 
-    def _room_line(self, c: Canvas, np: NowPlaying, x: float, y: float, width: float) -> None:
-        """The active room under the progress bar: speaker, remote or group icon, then its name."""
+    def _player_line(self, c: Canvas, np: NowPlaying, x: float, y: float, width: float) -> None:
+        """The active player under the progress bar: speaker, remote or group icon, then its name."""
         remote = np.remote
-        c.icon(np.room_icon, 11, ORANGE if remote else DIM, x + 5.5, y + 7.5)
+        c.icon(np.player_icon, 11, ORANGE if remote else DIM, x + 5.5, y + 7.5)
         sans12, mono = font("sans", 12), font("mono", 12)
         if remote:  # Kitchen REMOTE: SpinZero only controls it
             tag_w = c.text_width(" REMOTE", mono, 1)
-            end = c.text(x + 16, y, ellipsize(np.room, sans12, width - 16 - tag_w), sans12, FG, line_height=15)
+            end = c.text(x + 16, y, ellipsize(np.player, sans12, width - 16 - tag_w), sans12, FG, line_height=15)
             c.text(end + 4, y, "REMOTE", mono, DIM, line_height=15, spacing=1)
         else:
-            label = np.room if np.room_icon == "group" else f"{np.room} · This device"
+            label = np.player if np.player_icon == "group" else f"{np.player} · This device"
             c.text(x + 16, y, ellipsize(label, sans12, width - 16), sans12, DIM, line_height=15)
 
     def _title(self, c: Canvas, title: str, fnt, now: float) -> None:  # noqa: ANN001
@@ -610,7 +610,7 @@ class Renderer:
         )
 
     def _idle(self, c: Canvas, s: AppState, np: NowPlaying, wall: time.struct_time) -> None:
-        """Nothing plays in the active room: clock, the last track and where to find music."""
+        """Nothing plays in the active player: clock, the last track and where to find music."""
         c.text(160, 18, time.strftime("%H:%M", wall), font("mono_light", 64), FG, line_height=68, anchor="m")
         mono = font("mono", 12)
         date = time.strftime("%Y-%m-%d · %a", wall).upper()
@@ -624,7 +624,7 @@ class Renderer:
             sans12 = font("sans", 12)
             c.text(right + 8, 100, ellipsize(last, sans12, 304 - right - 8), sans12, FG, line_height=15)
         elif np.remote:
-            self._room_line(c, np, 16, 100, 288)
+            self._player_line(c, np, 16, 100, 288)
         hints = [("/", "SEARCH"), ("3", VIEW_TITLES[view_step("now", -1)])]
         if last:
             hints.append(("5", "RESUME"))
@@ -654,7 +654,7 @@ class Renderer:
         for text, col in parts:
             x = c.text(x, y, text, mono, col, line_height=15, spacing=1)
 
-    # -- list screens (Rooms, Library, Queue, Sound) -------------------------
+    # -- list screens (Players, Library, Queue, Sound) -------------------------
 
     def _list_screen(self, c: Canvas, s: AppState, wall: time.struct_time, now: float) -> None:
         """The frame every list screen shares: status bar, the list, the key bar."""
@@ -679,8 +679,8 @@ class Renderer:
                 c.dots(x + 6, 86, ORANGE, self._phase(now))
             c.text(160, 103, f"MUSIC KEEPS PLAYING ON {s.player_name.upper()}", mono, DIM, line_height=15, spacing=1, anchor="m")
             key5 = None
-        elif s.view == "rooms":
-            self._rooms(c, s)
+        elif s.view == "players":
+            self._players(c, s)
             key5 = ("check", "arrow_right")  # make active · hold: move the music here
         elif library:
             self._library(c, s, page, now)
@@ -735,20 +735,20 @@ class Renderer:
         h = max(8, round(track_h * shown))
         c.rect(SCROLL_X, list_top + round((track_h - h) * min(1.0, first / max(1e-6, 1 - shown))), 2, h, DIM)
 
-    # -- Rooms ----------------------------------------------------------------
+    # -- Players ----------------------------------------------------------------
 
-    def _rooms(self, c: Canvas, s: AppState) -> None:
-        """Every player and group: icon, name, state and volume; the active room in orange."""
+    def _players(self, c: Canvas, s: AppState) -> None:
+        """Every player and group: icon, name, state and volume; the active player in orange."""
         rows = build_rows(s)
         index = selected_index(s, rows)
         top = visible_top(s, rows)
         for i, row in enumerate(rows[top : top + VISIBLE_ROWS]):
-            self._room_row(c, s, row, LIST_TOP + i * ROW_H, selected=top + i == index)
+            self._player_row(c, s, row, LIST_TOP + i * ROW_H, selected=top + i == index)
         if len(rows) > VISIBLE_ROWS:
             self._scroll_mark(c, LIST_TOP, LIST_H - 4, top / len(rows), VISIBLE_ROWS / len(rows))
 
-    def _room_row(self, c: Canvas, s: AppState, row: RoomRow, y: int, *, selected: bool) -> None:
-        room = row.room
+    def _player_row(self, c: Canvas, s: AppState, row: PlayerRow, y: int, *, selected: bool) -> None:
+        player = row.player
         active = row.is_active(s)
         bright = row.usable and not row.off  # off and unavailable rows are dimmed
         if active:
@@ -757,7 +757,7 @@ class Renderer:
             self._brackets(c, ROW_X, y, ROW_W, ROW_H)
         indent = 14 * row.depth
         cell_x = ROW_X + 8 + indent
-        icon = "speaker" if row.is_self else ("group" if room.is_group and row.depth == 0 else "cast")
+        icon = "speaker" if row.is_self else ("group" if player.is_group and row.depth == 0 else "cast")
         self._cell(c, cell_x, y + 2, icon, ORANGE if active else (DIM if bright else DIMMER))
         sans = font("sans", 12)
         right = ROW_X + ROW_W - 6
@@ -974,13 +974,13 @@ class Renderer:
     # -- Queue ----------------------------------------------------------------
 
     def _queue(self, c: Canvas, s: AppState, now: float) -> tuple[str, str | None] | None:
-        """The active room's queue: played tracks dimmed, the current one warm, what comes next.
+        """The active player's queue: played tracks dimmed, the current one warm, what comes next.
 
         Returns key 5's icon and hold badge (None: 4, 5 and 6 do nothing).
         """
         q = s.queue
-        room = s.queue_room(s.active_id)
-        cur = room.queue_index if room is not None else None
+        player = s.queue_player(s.active_id)
+        cur = player.queue_index if player is not None else None
         if not q.rows:
             if q.queue_id is None:
                 self._list_message(c, None, DIMMER, f"{s.player_name.upper()} IS NOT IN MUSIC ASSISTANT YET", "", [])
@@ -992,7 +992,7 @@ class Renderer:
                 self._list_message(c, "queue_empty", DIMMER, "QUEUE EMPTY", "PICK SOMETHING TO PLAY",
                                    [("FN+1", "LIBRARY"), ("/", "SEARCH")], top=QUEUE_EMPTY_TOP, keys_gap=QUEUE_EMPTY_KEYS_GAP)
             return None
-        self._queue_head(c, q, room, cur, now)
+        self._queue_head(c, q, player, cur, now)
         y = QUEUE_TOP
         for index in range(q.top, q.end):
             if y >= QUEUE_TOP + QUEUE_H:
@@ -1002,13 +1002,13 @@ class Renderer:
             self._queue_row(c, row, y, index, cur, moving=q.moving and index == q.selected, selected=index == q.selected, now=now)
             y += ROW_H
         c.rect(0, QUEUE_TOP + QUEUE_H, SCROLL_X, SCREEN_H - QUEUE_TOP - QUEUE_H, BG)  # the fourth row only peeks in
-        total = q.total(room)
+        total = q.total(player)
         self._scroll_mark(c, QUEUE_TOP, QUEUE_H - 4, q.top / total, min(1.0, QUEUE_H / ROW_H / total))
         if q.moving:
             return ("check", None)
         return ("play", "move" if cur is None or q.selected > cur else None)
 
-    def _queue_head(self, c: Canvas, q: QueueList, room: Room | None, cur: int | None, now: float) -> None:
+    def _queue_head(self, c: Canvas, q: QueueList, player: Player | None, cur: int | None, now: float) -> None:
         """``12 OF 48   2:41:07 LEFT`` and shuffle / repeat; while moving: ``MOVING [5] DROP [ESC] CANCEL``."""
         mono = font("mono", 12)
         x, y = ROW_X + 6, QUEUE_HEAD_Y
@@ -1020,15 +1020,15 @@ class Renderer:
                 c.text(x + 3, y - 1, key, mono, ORANGE if border == ORANGE else FG, line_height=15, spacing=1)
                 x = c.text(x + w + 4, y, word, mono, DIM, line_height=14, spacing=1) + 10
             return
-        total = q.total(room)
+        total = q.total(player)
         if cur is None:
             c.text(x, y, f"{total} TRACKS", mono, FG, line_height=14, spacing=1)
         else:
             x = c.text(x, y, f"{cur + 1} OF {total}", mono, FG, line_height=14, spacing=1) + 10
-            left, exact = q.remaining_ms(cur, room.position_ms(now) if room is not None else 0)
+            left, exact = q.remaining_ms(cur, player.position_ms(now) if player is not None else 0)
             if left:
                 c.text(x, y, f"{format_time(left)}{'' if exact else '+'} LEFT", mono, DIM, line_height=14, spacing=1)
-        shuffle, repeat = (room.shuffle, room.repeat) if room is not None else (False, "off")
+        shuffle, repeat = (player.shuffle, player.repeat) if player is not None else (False, "off")
         right = ROW_X + ROW_W - 2
         c.icon("shuffle", 11, FG if shuffle else REPEAT_OFF, right - 11 - HEAD_ICON_GAP - 5.5, y + 7)
         c.icon("repeat", 11, FG if repeat != "off" else REPEAT_OFF, right - 5.5, y + 7)
@@ -1126,10 +1126,10 @@ class Renderer:
         c.text(ROW_X + 6, mid, row.upper(), mono, FG if selected else DIM, line_height=14, spacing=1)
         if row == "speaker":
             pid = s.sound.player_id
-            room = s.rooms.get(pid) if pid else None
+            player = s.players.get(pid) if pid else None
             x = c.text(SLIDER_X, mid, "‹", mono, ORANGE, line_height=14) + 8
             c.icon("cast", 11, FG, x + 5.5, y + ROW_H / 2)
-            x = c.text(x + 11 + 8, mid, ellipsize(room.name if room else "?", sans, SPEAKER_NAME_W), sans, FG, line_height=14) + 8
+            x = c.text(x + 11 + 8, mid, ellipsize(player.name if player else "?", sans, SPEAKER_NAME_W), sans, FG, line_height=14) + 8
             c.text(x, mid, "›", mono, ORANGE, line_height=14)
             index = speakers.index(pid) + 1 if pid in speakers else 0
             c.text(right, mid, f"{index} OF {len(speakers)}", mono, DIM, line_height=14, anchor="r")
