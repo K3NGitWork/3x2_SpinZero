@@ -1,4 +1,4 @@
-"""The Queue screen: what plays in the active room, and what comes next.
+"""The Queue screen: what plays in the active player, and what comes next.
 
 A long queue is not loaded at once: :class:`QueueList` holds a window of rows
 around the current track (``offset`` is the queue position of the first
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .services import Remote
-    from .state import AppState, Room
+    from .state import AppState, Player
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ class QueueRow:
 
 @dataclass
 class QueueList:
-    """The loaded window of the active room's queue, and the Queue screen's selection in it."""
+    """The loaded window of the active player's queue, and the Queue screen's selection in it."""
 
     queue_id: str | None = None
     rows: list[QueueRow] = field(default_factory=list)
@@ -111,9 +111,9 @@ class QueueList:
         """Move the row at queue position ``frm`` to ``to`` (both loaded)."""
         self.rows.insert(to - self.offset, self.rows.pop(frm - self.offset))
 
-    def total(self, room: Room | None) -> int:
+    def total(self, player: Player | None) -> int:
         """Tracks in the queue: Music Assistant's count, or what is loaded when that is behind."""
-        return max(self.end, room.queue_size if room is not None else 0)
+        return max(self.end, player.queue_size if player is not None else 0)
 
     def remaining_ms(self, current: int | None, position_ms: int) -> tuple[int, bool]:
         """Time from ``position_ms`` in the current track to the end of the loaded rows; exact when the end is loaded."""
@@ -125,7 +125,7 @@ class QueueList:
 
 
 class QueueScreen:
-    """The Queue screen's actions, on the active room's queue (``remote``: MAService or MockMA)."""
+    """The Queue screen's actions, on the active player's queue (``remote``: MAService or MockMA)."""
 
     def __init__(self, state: AppState, remote: Remote) -> None:
         self._state = state
@@ -136,19 +136,19 @@ class QueueScreen:
     def q(self) -> QueueList:
         return self._state.queue
 
-    def room(self) -> Room | None:
-        """The room that owns the shown queue (a synced room shows its leader's)."""
+    def player(self) -> Player | None:
+        """The player that owns the shown queue (a synced player shows its leader's)."""
         s = self._state
-        return s.queue_room(s.active_id) if s.api_ready else None
+        return s.queue_player(s.active_id) if s.api_ready else None
 
     def current(self) -> int | None:
         """Queue position of the track that plays now (None: the queue has not started)."""
-        room = self.room()
-        return room.queue_index if room is not None else None
+        player = self.player()
+        return player.queue_index if player is not None else None
 
     def _queue_id(self) -> str | None:
-        room = self.room()
-        return room.queue_key if room is not None else None
+        player = self.player()
+        return player.queue_key if player is not None else None
 
     # -- loading -----------------------------------------------------------
 
@@ -351,9 +351,9 @@ class QueueScreen:
             return
         if row in q.rows:
             q.rows.remove(row)
-        room = self.room()
-        if room is not None and room.queue_size:
-            room.queue_size -= 1  # until Music Assistant says so
+        player = self.player()
+        if player is not None and player.queue_size:
+            player.queue_size -= 1  # until Music Assistant says so
         q.undo = (row, index, queue_id)
         q.scroll()
         s.show_toast(f"Removed · {row.title}", UNDO_S, key=("U", "UNDO"))

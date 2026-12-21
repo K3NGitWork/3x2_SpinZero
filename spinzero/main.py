@@ -19,14 +19,14 @@ from typing import Any
 
 from . import __version__, splash
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
-from .control import ActiveRoom
+from .control import ActivePlayer
 from .display import Display, FramebufferDisplay, PygameDisplay
 from .input import ESC_HOLD, EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
 from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
 from .pins import PinStore
+from .players import VISIBLE_ROWS, PlayersScreen
 from .queue import QueueScreen
-from .rooms import VISIBLE_ROWS, RoomsScreen
 from .services import Remote, Speaker
 from .sound import SoundScreen, SoundSettings
 from .state import AppState, view_step
@@ -104,9 +104,9 @@ class App:
         self.ui = UI(self.state, display, self.renderer, fps_active=config.ui.fps_active, fps_idle=config.ui.fps_idle)
         # Set by _make_services when run() starts:
         self.sendspin: Speaker  # Sendspin: this device as a speaker
-        self.remote: Remote  # Music Assistant API: login, rooms, library, queue, sound
-        self.room: ActiveRoom  # routes transport and volume to the active room
-        self.rooms: RoomsScreen  # the Rooms screen's actions
+        self.remote: Remote  # Music Assistant API: login, players, library, queue, sound
+        self.player: ActivePlayer  # routes transport and volume to the active player
+        self.players: PlayersScreen  # the Players screen's actions
         self.library: LibraryScreen  # the Library screen's actions
         self.queue: QueueScreen  # the Queue screen's actions
         self.sound: SoundScreen  # the Sound screen's actions
@@ -145,8 +145,8 @@ class App:
             self.sendspin = SendspinService(self.config.sendspin, self.state)
             self.remote = MAService(self.config.music_assistant, self.state)
             pins = None
-        self.room = ActiveRoom(self.state, self.sendspin, self.remote)
-        self.rooms = RoomsScreen(self.state, self.sendspin, self.remote)
+        self.player = ActivePlayer(self.state, self.sendspin, self.remote)
+        self.players = PlayersScreen(self.state, self.sendspin, self.remote)
         self.library = LibraryScreen(self.state, self.remote, pins)
         # the Queue and Sound screens follow Music Assistant's updates
         self.queue = QueueScreen(self.state, self.remote)
@@ -392,7 +392,7 @@ class App:
             self.sound.open()
 
     async def _dispatch(self, action: Action) -> None:  # noqa: C901, PLR0912 - one flat switch reads best
-        s, room = self.state, self.room
+        s, player = self.state, self.player
         ui = self.config.ui
         try:
             if s.help_open and action not in HELP_KEEPS:
@@ -420,48 +420,48 @@ class App:
                 case Action.SEARCH:
                     self.library.open_search()
                 case Action.PLAY_PAUSE:
-                    await room.play_pause()
+                    await player.play_pause()
                 case Action.NEXT_TRACK:
-                    await room.next_track()
+                    await player.next_track()
                 case Action.PREV_TRACK:
-                    await room.previous_track()
+                    await player.previous_track()
                 case Action.VOL_UP:
-                    await room.change_volume(ui.volume_step)
+                    await player.change_volume(ui.volume_step)
                 case Action.VOL_DOWN:
-                    await room.change_volume(-ui.volume_step)
+                    await player.change_volume(-ui.volume_step)
                 case Action.MUTE:
-                    await room.toggle_mute()
+                    await player.toggle_mute()
                 case Action.SHUFFLE:
-                    await room.toggle_shuffle()
+                    await player.toggle_shuffle()
                 case Action.REPEAT:
-                    await room.cycle_repeat()
+                    await player.cycle_repeat()
                 case Action.SEEK_BACK:
-                    await room.seek_relative(-ui.seek_step_s * 1000)
+                    await player.seek_relative(-ui.seek_step_s * 1000)
                 case Action.SEEK_FWD:
-                    await room.seek_relative(ui.seek_step_s * 1000)
+                    await player.seek_relative(ui.seek_step_s * 1000)
                 case Action.RECONNECT:
                     self.sendspin.reconnect_now()
                     self.remote.reconnect_now()
                     s.login.dismissed = False
                     s.touch()
-                case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "rooms":
-                    self.rooms.move(-1 if action is Action.SELECT_UP else 1)
-                case Action.PAGE_UP | Action.PAGE_DOWN if s.view == "rooms":
-                    self.rooms.move(-VISIBLE_ROWS if action is Action.PAGE_UP else VISIBLE_ROWS)
+                case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "players":
+                    self.players.move(-1 if action is Action.SELECT_UP else 1)
+                case Action.PAGE_UP | Action.PAGE_DOWN if s.view == "players":
+                    self.players.move(-VISIBLE_ROWS if action is Action.PAGE_UP else VISIBLE_ROWS)
                 case Action.PAGE_UP | Action.PAGE_DOWN if s.view == "library":
                     self.library.page_move(-1 if action is Action.PAGE_UP else 1)
                 case Action.MAKE_ACTIVE:
-                    self.rooms.make_active()
+                    self.players.make_active()
                 case Action.MOVE_HERE:
-                    await self.rooms.move_here()
+                    await self.players.move_here()
                 case Action.ROW_PLAY_PAUSE:
-                    await self.rooms.play_pause()
+                    await self.players.play_pause()
                 case Action.ROW_MUTE:
-                    await self.rooms.toggle_mute()
+                    await self.players.toggle_mute()
                 case Action.ROW_VOL_UP | Action.ROW_VOL_DOWN:
-                    await self.rooms.change_volume(ui.volume_step if action is Action.ROW_VOL_UP else -ui.volume_step)
+                    await self.players.change_volume(ui.volume_step if action is Action.ROW_VOL_UP else -ui.volume_step)
                 case Action.EXPAND | Action.COLLAPSE:
-                    self.rooms.expand(action is Action.EXPAND)
+                    self.players.expand(action is Action.EXPAND)
                 case Action.SELECT_UP | Action.SELECT_DOWN if s.view == "library":
                     self.library.move(-1 if action is Action.SELECT_UP else 1)
                 case Action.SELECT if s.view == "library":
@@ -539,7 +539,7 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
 
 async def render_screenshots(out_dir: Path) -> list[Path]:
     """Render every screen with mock data into ``out_dir``."""
-    from .mock import KITCHEN_CURRENT, MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_queue, mock_rooms
+    from .mock import KITCHEN_CURRENT, MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_players, mock_queue
 
     out_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
@@ -613,7 +613,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
         s = base()
         MockSendspin(s).load_static(0)
         s.update(api_status="connected", self_player_id=MOCK_SELF_ID, active_player_id=active)
-        s.rooms = mock_rooms()
+        s.players = mock_players()
         load_mock_covers(s)
         return s
 
@@ -631,13 +631,13 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     shot("19_list_frame", s)
 
     s = remote_base(None)
-    s.update(view="rooms", rooms_cursor="kitchen")
-    shot("22_rooms", s)
+    s.update(view="players", players_cursor="kitchen")
+    shot("22_players", s)
 
     s = remote_base("kitchen")
-    s.rooms_expanded.add("living")
-    s.update(view="rooms", rooms_cursor="living/dining", rooms_top=1)
-    shot("23_rooms_group_open", s)
+    s.players_expanded.add("living")
+    s.update(view="players", players_cursor="living/dining", players_top=1)
+    shot("23_players_group_open", s)
 
     s = remote_base("kitchen")
     s.update(view="library")
@@ -714,7 +714,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     removed = q.selected_row
     assert removed is not None
     del q.rows[q.selected - q.offset]
-    s.rooms["kitchen"].queue_size -= 1
+    s.players["kitchen"].queue_size -= 1
     q.top = KITCHEN_CURRENT
     s.show_toast(f"Removed · {removed.title}", seconds=3600, key=("U", "UNDO"))
     shot("34_toast_removed", s)
@@ -734,11 +734,11 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.sound.player_id, s.sound.settings, s.sound.problem = "kitchen", SoundSettings(), "locked"
     shot("37_sound_locked", s)
 
-    for name, view in (("38_help_library", "library"), ("39_help_queue", "queue"), ("40_help_rooms", "rooms"), ("41_help_sound", "sound")):
+    for name, view in (("38_help_library", "library"), ("39_help_queue", "queue"), ("40_help_players", "players"), ("41_help_sound", "sound")):
         s = queue_base()
         s.library_stack[:] = [root_page()]
         s.sound.player_id, s.sound.settings = "kitchen", SoundSettings()
-        s.update(view=view, help_open=True, rooms_cursor="kitchen")
+        s.update(view=view, help_open=True, players_cursor="kitchen")
         shot(name, s)
 
     s = base()

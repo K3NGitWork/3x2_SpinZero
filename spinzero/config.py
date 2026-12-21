@@ -50,7 +50,7 @@ class SendspinConfig:
 
 @dataclass(frozen=True)
 class MusicAssistantConfig:
-    """How to reach the Music Assistant API (rooms, library, queue, sound).
+    """How to reach the Music Assistant API (players, library, queue, sound).
 
     Every field is optional: the server is found through the Sendspin
     connection and the login can be typed on the device. Values here win.

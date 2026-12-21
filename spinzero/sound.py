@@ -1,4 +1,4 @@
-"""The Sound screen: bass, treble, balance and loudness for the active room.
+"""The Sound screen: bass, treble, balance and loudness for the active player.
 
 The settings live in Music Assistant, in the speaker's DSP chain, so they stay
 with the speaker. SpinZero edits only its own parts of that chain (see
@@ -57,7 +57,7 @@ class SoundSettings:
 class SoundView:
     """What the Sound screen shows: the speaker being edited and its settings."""
 
-    player_id: str | None = None  # the speaker (a group member when the active room is a group)
+    player_id: str | None = None  # the speaker (a group member when the active player is a group)
     settings: SoundSettings | None = None  # None while loading
     selected: int = 0  # index into rows
     top: int = 0
@@ -155,15 +155,15 @@ def merge_dsp(config: Any, settings: SoundSettings) -> Any:
 
 
 def speaker_rows(s: AppState) -> tuple[list[str], list[Row]]:
-    """The players whose sound can be set (the active room, or each member of a group), and the screen's rows."""
+    """The players whose sound can be set (the active player, or each member of a group), and the screen's rows."""
     speakers: list[str] = []
     pid = s.active_id if s.api_ready else None
-    room = s.rooms.get(pid) if pid else None
-    if room is not None:
-        if room.is_group and not s.active_is_self:  # this device stays itself, even while it follows a leader
-            speakers = [m for m in room.members if m in s.rooms] or [room.player_id]
+    player = s.players.get(pid) if pid else None
+    if player is not None:
+        if player.is_group and not s.active_is_self:  # this device stays itself, even while it follows a leader
+            speakers = [m for m in player.members if m in s.players] or [player.player_id]
         else:
-            speakers = [room.player_id]
+            speakers = [player.player_id]
     return speakers, (["speaker"] if len(speakers) > 1 else []) + list(SETTING_ROWS)
 
 

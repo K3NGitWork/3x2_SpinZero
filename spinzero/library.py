@@ -561,11 +561,11 @@ class LibraryScreen:
 
     async def _play(self, item: LibItem, option: str, *, shuffle: bool = False) -> None:
         s = self._state
-        player_id = s.self_room_id if s.active_is_self else s.active_player_id
-        if player_id is None or player_id not in s.rooms:
+        player_id = s.self_ma_player_id if s.active_is_self else s.active_player_id
+        if player_id is None or player_id not in s.players:
             s.show_toast(f"{s.player_name} is not in Music Assistant yet", problem=True)
             return
         if await self._remote.play(player_id, item, option, shuffle=shuffle):
-            room = s.active_label
-            s.show_toast({"add": f"Added to queue · {room}", "next": f"Plays next · {room}"}.get(option, f"Playing in {room}"))
+            player = s.active_label
+            s.show_toast({"add": f"Added to queue · {player}", "next": f"Plays next · {player}"}.get(option, f"Playing in {player}"))
 
