@@ -35,7 +35,7 @@ A small tag at the end of a library row, a queue row and the artist line on Now 
 | 5, Enter | open (folder, artist, album, playlist), play the Play row, shuffle the Shuffle row, play a track now (replaces the queue) |
 | hold 5 | add the track to the end of the queue |
 | N | play next |
-| P | pin / unpin (up to 9, kept on this device) |
+| L | add to the Music Assistant favorites / remove (an orange heart marks favorites) |
 | Left / Right | change the type filter (Favorites, Search) |
 | / | search, from any screen; type, then Enter or Down for the results |
 | Backspace, Esc | one level back (Esc at the top: Now Playing) |
@@ -68,6 +68,7 @@ Sound settings are saved in Music Assistant, in the speaker's DSP chain (about 0
 | Z / C | seek -10 s / +10 s |
 | F / X | volume up / down |
 | M, S, R | mute, shuffle, repeat |
+| L | add the playing track to the favorites / remove it (a white heart left of shuffle shows it is one) |
 | Fn+H | help |
 | Ctrl+R | reconnect, show the Music Assistant login again |
 | Esc | back (on other screens: back to Now Playing) |
@@ -99,7 +100,7 @@ The examples use the default user and host, `pi@cardputerzero.local`. Use your o
 4. The first install adds `pi` to the `input`, `video` and `audio` groups. Restart the CardputerZero once (`sudo reboot`) so this takes effect.
 5. Open **SpinZero** from the launcher (Media). To try it without a server first, run `spinzero --mock` over SSH.
 
-To update, install the newer `.deb` the same way. Your settings, login and pins are kept. To remove SpinZero, run `sudo apt remove spinzero`.
+To update, install the newer `.deb` the same way. Your settings and login are kept. To remove SpinZero, run `sudo apt remove spinzero`.
 
 ### Build the .deb yourself
 
@@ -162,7 +163,8 @@ pytest
 | `spinzero/sendspin_client.py` | Sendspin player and controller (Music Assistant) |
 | `spinzero/ma_client.py`, `ma_auth.py` | Music Assistant API: finding the server, login, kept token, players, commands for other players |
 | `spinzero/players.py` | Players screen: rows, selection and actions |
-| `spinzero/library.py`, `pins.py` | Library screen: drill-down, paging, search; pins kept on this device |
+| `spinzero/library.py` | Library screen: drill-down, paging, search |
+| `spinzero/favorites.py` | Music Assistant favorites: what is known of them, and the L key |
 | `spinzero/queue.py` | Queue screen: the loaded window around the current track, play, move, remove, undo |
 | `spinzero/sound.py` | Sound screen: bass, treble, balance, loudness in Music Assistant's DSP chain |
 | `spinzero/control.py` | sends transport and volume to the active player (Sendspin or the API) |

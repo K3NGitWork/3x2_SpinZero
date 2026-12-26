@@ -66,7 +66,7 @@ class Action(Enum):
     # Library
     ADD_TO_QUEUE = "add_to_queue"
     PLAY_NEXT = "play_next"
-    PIN = "pin"
+    FAVORITE = "favorite"  # Library: the selected item; Now Playing: the playing track
     LEVEL_UP = "level_up"  # Backspace: one level up
     FILTER_PREV = "filter_prev"
     FILTER_NEXT = "filter_next"
@@ -135,6 +135,7 @@ NOW_PLAYING: dict[str, Action] = {
     "KEY_F": Action.VOL_UP,
     "KEY_DOWN": Action.VOL_DOWN,
     "KEY_X": Action.VOL_DOWN,
+    "KEY_L": Action.FAVORITE,
 }
 
 # Every list screen (Players, Library, Queue, Sound). Each screen adds its own keys.
@@ -172,7 +173,7 @@ PLAYERS: dict[str, Action] = {
 LIBRARY: dict[str, Action] = {
     **LIST,
     "KEY_N": Action.PLAY_NEXT,
-    "KEY_P": Action.PIN,
+    "KEY_L": Action.FAVORITE,
     "KEY_BACKSPACE": Action.LEVEL_UP,
     "KEY_LEFT": Action.FILTER_PREV,
     "KEY_Z": Action.FILTER_PREV,
@@ -279,13 +280,13 @@ HelpRows = tuple[tuple[str, str], ...]
 HELP_PAGES: dict[View, tuple[HelpRows, HelpRows]] = {
     "now": (
         (("4 / 6", "PREV/NEXT"), ("5", "PLAY/PAUSE"), ("7 / 8", "VOLUME"), ("Z / C", "SEEK ±{seek} S"),
-         ("M", "MUTE"), ("S", "SHUFFLE"), ("R", "REPEAT")),
+         ("M", "MUTE"), ("S / R", "SHUF/REPEAT"), ("L", "FAVORITE")),
         (("3/9 TAB", "SCREENS"), ("FN+QWE", "MEDIA"), ("CTRL+R", "LOG IN"), ("ESC", "HOLD TO QUIT"),
          ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),
     "library": (
         (("4 / 6", "SELECT"), ("5 ENTER", "OPEN/PLAY"), ("HOLD 5", "ADD TO QUEUE"),
-         ("N", "PLAY NEXT"), ("P", "PIN/UNPIN"), ("ESC ⌫", "BACK")),
+         ("N", "PLAY NEXT"), ("L", "FAVORITE"), ("ESC ⌫", "BACK")),
         (("Z / C", "FILTER"), ("FN+L/M", "PAGE"), ("7 / 8", "VOLUME"), ("3/9 TAB", "SCREENS"),
          ("FN+1…5", "JUMP TO"), ("/", "SEARCH"), ("FN+H", "CLOSE")),
     ),

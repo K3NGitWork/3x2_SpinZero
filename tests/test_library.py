@@ -1,13 +1,12 @@
-"""Library screen: drill-down, paging, search, pins and playback routing."""
+"""Library screen: drill-down, paging, search and playback routing."""
 
 import asyncio
 import time
 
 from spinzero.input import KeyEvent
 from spinzero.keymap import Action, hold_action, lookup
-from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, crumb, fit_top, is_pinned, root_page, window, with_headings
+from spinzero.library import PAGE, LibItem, LibraryScreen, ListPage, crumb, fit_top, root_page, window, with_headings
 from spinzero.mock import MOCK_SELF_ID, MockMA, mock_library, mock_players
-from spinzero.pins import MAX_PINS, PinStore
 from spinzero.state import AppState
 
 
@@ -20,7 +19,7 @@ def _state(active: str | None = None) -> AppState:
 
 def _screen(tmp_path, active: str | None = None, remote=None):
     s = _state(active)
-    return s, LibraryScreen(s, remote or MockMA(s), PinStore(tmp_path / "pins.json"))
+    return s, LibraryScreen(s, remote or MockMA(s))
 
 
 def _toast(s: AppState) -> str:
@@ -64,7 +63,7 @@ def test_rows_of_mixed_height_stay_in_view():
 
 def test_keys_on_the_library_screen():
     assert lookup("KEY_N", "library") is Action.PLAY_NEXT
-    assert lookup("KEY_P", "library") is Action.PIN
+    assert lookup("KEY_P", "library") is None
     assert lookup("KEY_LEFT", "library") is Action.FILTER_PREV
     assert lookup("KEY_SLASH", "now") is Action.SEARCH
     assert hold_action("library") is Action.ADD_TO_QUEUE
@@ -141,7 +140,7 @@ def test_pages_load_more_near_the_end_and_drop_late_loads(tmp_path):
             items = [LibItem(f"t{offset + i}", media_type="track", uri=f"u{offset + i}") for i in range(PAGE)]
             return items, offset + PAGE >= 2 * PAGE
 
-    screen = LibraryScreen(s, Remote(), PinStore(tmp_path / "pins.json"))
+    screen = LibraryScreen(s, Remote())
 
     async def go():
         page = ListPage("TRACKS", "lib:track")
@@ -167,7 +166,7 @@ def test_a_failed_load_shows_on_the_page(tmp_path):
         async def children(self, *args):
             raise RuntimeError("boom")
 
-    screen = LibraryScreen(s, Remote(), PinStore(tmp_path / "pins.json"))
+    screen = LibraryScreen(s, Remote())
 
     async def go():
         page = ListPage("RADIO", "lib:radio")
@@ -190,7 +189,7 @@ def test_search_waits_for_typing_to_pause_and_filters(tmp_path):
             searches.append((text, flt))
             return [LibItem(text, media_type="track", uri="u")]
 
-    screen = LibraryScreen(s, Remote(), PinStore(tmp_path / "pins.json"))
+    screen = LibraryScreen(s, Remote())
 
     async def go():
         screen.open_search()
@@ -222,7 +221,7 @@ def test_typing_goes_to_the_search_field(tmp_path):
         app = App(parse_config({"ui": {"dim_after_s": 0}, "logging": {"file": None}}), ImageDisplay(), mock=True)
         app._make_services()  # run() does this before the first key
         s = app.state
-        app.library = LibraryScreen(s, MockMA(s), PinStore(tmp_path / "pins.json"))
+        app.library = LibraryScreen(s, MockMA(s))
         s.update(view="library")
         app.library.open_search()
         for key in ("KEY_A", "KEY_I", "KEY_N"):
@@ -242,53 +241,6 @@ def test_typing_goes_to_the_search_field(tmp_path):
         assert s.view == "library" and s.search_focus
 
     asyncio.run(go())
-
-
-# -- pins -------------------------------------------------------------------------
-
-
-def test_pins_are_kept_on_the_device_up_to_nine(tmp_path):
-    s, screen = _screen(tmp_path)
-    tracks = mock_library()["track"]
-    screen.page.items = tracks[:MAX_PINS + 1]
-    for i in range(MAX_PINS + 1):
-        screen.page.selected = i
-        screen.toggle_pin()
-    assert len(s.pins) == MAX_PINS and "unpin one first" in _toast(s)
-    assert len(PinStore(tmp_path / "pins.json").load()) == MAX_PINS
-    screen.page.selected = 0
-    screen.toggle_pin()
-    assert _toast(s) == "Unpinned" and not is_pinned(s.pins, tracks[0])
-    screen.page.items = [LibItem("Albums", kind="folder", source="lib:album")]
-    screen.toggle_pin()  # folders cannot be pinned
-    assert len(s.pins) == MAX_PINS - 1
-
-
-def test_a_pin_opens_by_looking_up_its_uri(tmp_path):
-    s, screen = _screen(tmp_path)
-    album = mock_library()["album"][0]
-    PinStore(tmp_path / "pins.json").save([album.to_pin()])
-    s, screen = _screen(tmp_path)
-    assert s.pins[0]["uri"] == album.uri
-
-    async def go():
-        _select_title(screen, "Pinned")
-        await screen.select()
-        assert [i.title for i in screen.page.items] == ["Low Tide"]
-        await screen.select()
-        await _settle()
-        assert screen.page.parent.payload is None or screen.page.title == "Low Tide"
-        assert [i.title for i in screen.page.items][:2] == ["Low Tide", "Play"]
-
-    asyncio.run(go())
-
-
-def test_a_broken_pins_file_is_ignored(tmp_path):
-    path = tmp_path / "pins.json"
-    path.write_text("{not json")
-    assert PinStore(path).load() == []
-    path.write_text('[{"title": "x"}, {"uri": "u", "title": "y"}]')
-    assert [p["title"] for p in PinStore(path).load()] == ["y"]
 
 
 def test_all_tracks_of_an_artist(tmp_path):
@@ -345,8 +297,8 @@ def test_search_results_are_grouped_and_headings_skipped(tmp_path):
     asyncio.run(go())
 
 
-def test_tracklist_numbers_header_and_pin():
-    from spinzero.library import detail_header, pinned_subtitle
+def test_tracklist_numbers_and_header():
+    from spinzero.library import detail_header
 
     lib = mock_library()
     album = lib["album"][2]  # Afterglow, five tracks
@@ -354,12 +306,9 @@ def test_tracklist_numbers_header_and_pin():
     page = ListPage(album.title, "item", parent=album, items=[detail_header(album), *tracks], done=True)
     assert page.is_tracklist and page.track_number(tracks[1]) == 2
     assert page.header_subtitle(page.items[0]).startswith("Tessa Marlow · 5 tracks · ")
-    assert is_pinned([album.to_pin()], page.items[0])  # the header carries the album's uri
     playlist = LibItem("Mix", "Playlist", "media", "playlist", "mock://playlist/mix")
     mixed = ListPage("Mix", "item", parent=playlist, items=[detail_header(playlist), tracks[3], tracks[0]], done=True)
     assert [mixed.track_number(t) for t in mixed.items[1:]] == [1, 2]  # place on the playlist, not on the album
-    assert pinned_subtitle([]) == "Nothing pinned yet · P pins"
-    assert pinned_subtitle([album.to_pin()]) == "1 of 9 · Afterglow"
 
 
 def test_a_hanging_list_is_asked_again_then_offers_a_retry(tmp_path, monkeypatch):
@@ -380,7 +329,7 @@ def test_a_hanging_list_is_asked_again_then_offers_a_retry(tmp_path, monkeypatch
     async def go():
         s = AppState()
         remote = SlowMA(s)
-        screen = LibraryScreen(s, remote, PinStore(tmp_path / "pins.json"))
+        screen = LibraryScreen(s, remote)
         screen._push(ListPage("Mix", "item", parent=LibItem("Mix", kind="media", media_type="playlist", uri="library://playlist/1")))  # noqa: SLF001
         await asyncio.sleep(0.3)
         page = screen.page

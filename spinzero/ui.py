@@ -25,9 +25,7 @@ from .library import (
     ListPage,
     crumb,
     fit_top,
-    is_pinned,
     list_height,
-    pinned_subtitle,
     provider_tag,
     root_page,
 )
@@ -464,11 +462,14 @@ class Renderer:
         playing = np.playback == "playing"
         # The turntable layers at (10,25)-(108,121) are pasted on top by _now_playing_frame.
 
-        # title (marquee) and artist + shuffle/repeat
+        # title (marquee) and artist + source, favorite, shuffle, repeat
         sans14 = font("sans", 14)
         self._title(c, np.title or "", sans14, now)
         sans12 = font("sans", 12)
         artist_w = TITLE_W - (11 + 6 + 11 + 6)
+        if np.favorite:
+            artist_w -= 11 + 6
+            c.icon("heart", 11, FG, TITLE_X + artist_w + 6 + 5.5, 47.5)
         artist_w -= self._provider_tag(c, TITLE_X + artist_w, 47, np.provider)
         c.text(TITLE_X, 40, ellipsize(np.artist or "", sans12, artist_w), sans12, DIM, line_height=15)
         c.icon("shuffle", 11, FG if np.shuffle else REPEAT_OFF, 312 - 11 - 6 - 5.5, 47.5)
@@ -834,7 +835,7 @@ class Renderer:
             elif page.source == "search":
                 self._list_message(c, "search", DIMMER, "TYPE TO SEARCH", "LIBRARY AND EVERY SERVICE", [])
             else:
-                empty = {"pinned": ("NOTHING PINNED YET", "P PINS THE SELECTED ITEM"), "favorites": ("NO FAVORITES YET", ""),
+                empty = {"favorites": ("NO FAVORITES YET", "L ADDS THE SELECTED ITEM"),
                          "recent": ("NOTHING PLAYED YET", "")}.get(page.source, ("NOTHING HERE", ""))
                 self._list_message(c, None, DIMMER, *empty, [("ESC", "BACK")])
 
@@ -932,7 +933,7 @@ class Renderer:
             else:
                 icon = item.icon or ("folder" if item.opens else "track")
                 self._cell(c, cell_x, y + 2, icon, ORANGE if selected else (FG if item.action == "search" else DIM))
-        # what ends it: a duration, the / key, a pin
+        # what ends it: a duration or the / key
         if numbered and item.duration_s:
             duration = format_time(item.duration_s * 1000)
             c.text(right, y + 7, duration, mono, DIM, line_height=14, anchor="r")
@@ -942,20 +943,19 @@ class Renderer:
             c.outline(right - w, y + 7, w, 14, DIMMER)
             c.text(right - w + 3, y + 6, "/", mono, FG, line_height=15)
             right -= w + 8
-        elif item.uri and is_pinned(s.pins, item):
-            c.icon("pin", 11, ORANGE, right - 5.5, y + ROW_H / 2)
-            right -= 19
         # where it plays from; an album's tracks all share the header's tag
         if item.kind in ("media", "header") and not (numbered and page.parent is not None and page.parent.media_type == "album"):
-            right -= self._provider_tag(c, right, y + ROW_H // 2, item.provider)
+            tag_w = self._provider_tag(c, right, y + ROW_H // 2, item.provider)
+            right -= tag_w + 2 if tag_w else 0
+        if item.kind in ("media", "header") and s.favorites.get(item.uri):
+            c.icon("heart", 11, ORANGE, right - 5.5, y + ROW_H / 2)
+            right -= 19
         text_x = ROW_TEXT_X
         title_font = font("sans_bold", 12) if header else sans
         title_col = ORANGE if selected and item.kind == "action" and item.action != "search" else FG
         subtitle = item.subtitle
         if header:
             subtitle = page.header_subtitle(item)
-        elif item.source == "pinned":
-            subtitle = pinned_subtitle(s.pins)
         if numbered:
             subtitle = ""
         width = right - text_x

@@ -57,8 +57,7 @@ ICONS: dict[str, str] = {
     '<circle cx="6.5" cy="14" r="2"/><circle cx="17.5" cy="14" r="2"/>',
     "cast": '<path d="M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/><path d="M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.5"/>',
     "search": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
-    "pin": '<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>',
-    "heart": '<path d="M12 20s-8-5-8-11a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z"/>',
+    "heart": '<path d="M12 20s-8-4.8-8-10.5A4.5 4.5 0 0 1 12 6.6a4.5 4.5 0 0 1 8 2.9C20 15.2 12 20 12 20z"/>',
     "library": '<path d="M4 4v16M9 4v16M14 5l5 15"/>',
     "folder": '<path d="M3 6h7l2 2h9v11H3z"/>',
     "artist": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
@@ -71,7 +70,6 @@ ICONS: dict[str, str] = {
     "arrow_up": '<path d="M12 20V5M6 11l6-6 6 6"/>',
     "arrow_down": '<path d="M12 4v15M6 13l6 6 6-6"/>',
     "check": '<path d="M4 12l5 5 11-11"/>',
-    "star": '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
     "disc": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v3"/>',
     "cloud": '<path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.8 3.8 0 0 1 17.5 18z"/>',
     "queue": '<path d="M3 6h18M3 12h18M3 18h11"/>',
@@ -83,9 +81,11 @@ ICONS: dict[str, str] = {
     "lock": '<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 }
 
+FILLED = {("heart", 11)}  # the favorite mark; the 14 px one on the Favorites row is an outline like its neighbours
+
 # (icon, rendered px, stroke width in 24-unit viewBox) as used by the design
 SIZES: list[tuple[str, int, float]] = [
-    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "speaker", "cast", "group", "search", "pin", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
+    *[(n, 11, 2.182) for n in ("ma", "ma_dashed", "speaker", "cast", "group", "search", "heart", "library", "folder", "artist", "album", "track", "playlist", "radio", "podcast", "audiobook", "headphones", "shuffle", "repeat", "clock", "play")],
     *[(n, 12, 2.0) for n in ("wifi", "wifi_off", "clock", "play")],
     ("check", 12, 3.0),  # key 5 on Players
     ("arrow_right", 12, 3.2),  # key 5: open
@@ -95,7 +95,7 @@ SIZES: list[tuple[str, int, float]] = [
     ("reset", 12, 3.0),  # key 5 on Sound
     ("lock", 22, 1.8),  # Sound needs an admin account
     # icons in the boxed 24 px cell at the start of a list row
-    *[(n, 14, 1.8) for n in ("search", "pin", "clock", "star", "disc", "cloud", "folder", "artist", "album", "track",
+    *[(n, 14, 1.8) for n in ("search", "clock", "heart", "disc", "cloud", "folder", "artist", "album", "track",
                               "playlist", "radio", "podcast", "audiobook", "play", "shuffle", "speaker", "cast", "group")],
     *[(n, 24, 1.6) for n in ("search", "cloud", "ma_dashed", "queue_empty")],  # empty and error states
     ("pause", 12, 4.0),
@@ -144,10 +144,10 @@ ERROR_TOKEN = """<svg xmlns="http://www.w3.org/2000/svg" width="64" height="56" 
 APP_ICON = """<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 256 256" fill="none">
 <rect width="256" height="256" fill="#0E0E0E"/>
 <g transform="translate(128 128) scale(1.09) translate(-122.9 -125.9)">
-<circle cx="118" cy="138" r="90" stroke="#EDEDED" stroke-width="4"/>
-<circle cx="118" cy="138" r="78" stroke="#3A3A3A" stroke-width="3"/>
-<circle cx="118" cy="138" r="60" stroke="#3A3A3A" stroke-width="3"/>
-<circle cx="118" cy="138" r="30" fill="#FF5A00"/>
+<circle cx="118" cy="138" r="90" fill="#1C1C1C" stroke="#EDEDED" stroke-width="6"/>
+<circle cx="118" cy="138" r="78" stroke="#4A4A4A" stroke-width="3"/>
+<circle cx="118" cy="138" r="60" stroke="#4A4A4A" stroke-width="3"/>
+<circle cx="118" cy="138" r="38" fill="#FF5A00"/>
 <circle cx="118" cy="138" r="6" fill="#0E0E0E"/>
 <path d="M118 48v14" stroke="#FF5A00" stroke-width="6" stroke-linecap="round"/>
 <g transform="rotate(9.5 208.7 52.7)"><rect x="202.2" y="24.7" width="13" height="14" rx="2" stroke="#EDEDED" stroke-width="6"/>
@@ -164,9 +164,11 @@ def render(svg: str, width: int | None = None, height: int | None = None) -> Ima
 
 
 def icon_mask(name: str, px: int, stroke: float) -> Image.Image:
+    fill = "#FFFFFF" if (name, px) in FILLED else "none"
+    join = "round" if name == "heart" else "miter"
     svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{px}" height="{px}" viewBox="0 0 24 24" fill="none" '
-        f'stroke="#FFFFFF" stroke-width="{stroke}">{ICONS[name]}</svg>'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{px}" height="{px}" viewBox="0 0 24 24" fill="{fill}" '
+        f'stroke="#FFFFFF" stroke-linejoin="{join}" stroke-width="{stroke}">{ICONS[name]}</svg>'
     )
     return render(svg).getchannel("A")
 
