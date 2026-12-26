@@ -10,7 +10,6 @@ import logging
 import logging.handlers
 import signal
 import sys
-import tempfile
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -21,10 +20,10 @@ from . import __version__, splash
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from .control import ActivePlayer
 from .display import Display, FramebufferDisplay, PygameDisplay
+from .favorites import FavoriteKey, delete_old_pins
 from .input import ESC_HOLD, EvdevKeyboard, HeadphoneWatcher, KeyEvent, poll_device_status
 from .keymap import GO_VIEW, REPEATABLE, Action, hold_action, key_char, lookup
 from .library import LibItem, LibraryScreen, ListPage, album_actions, detail_header, root_page, with_headings
-from .pins import PinStore
 from .players import VISIBLE_ROWS, PlayersScreen
 from .queue import QueueScreen
 from .services import Remote, Speaker
@@ -137,17 +136,17 @@ class App:
 
             self.sendspin = MockSendspin(self.state)
             self.remote = MockMA(self.state)
-            pins = PinStore(Path(tempfile.gettempdir()) / "spinzero-mock-pins.json")  # never the real pins
         else:
             from .ma_client import MAService
             from .sendspin_client import SendspinService
 
+            delete_old_pins()
             self.sendspin = SendspinService(self.config.sendspin, self.state)
             self.remote = MAService(self.config.music_assistant, self.state)
-            pins = None
         self.player = ActivePlayer(self.state, self.sendspin, self.remote)
         self.players = PlayersScreen(self.state, self.sendspin, self.remote)
-        self.library = LibraryScreen(self.state, self.remote, pins)
+        self.library = LibraryScreen(self.state, self.remote)
+        self.favorite_key = FavoriteKey(self.state, self.remote)
         # the Queue and Sound screens follow Music Assistant's updates
         self.queue = QueueScreen(self.state, self.remote)
         self.sound = SoundScreen(self.state, self.remote)
@@ -156,6 +155,7 @@ class App:
     def _on_remote_update(self, changed: str | None) -> None:
         self.queue.sync(changed)
         self.sound.sync(changed)
+        self.library.sync(changed)
 
     def stop(self) -> None:
         self._stop.set()
@@ -470,8 +470,11 @@ class App:
                     await self.library.add_to_queue()
                 case Action.PLAY_NEXT if s.view == "library":
                     await self.library.play_next()
-                case Action.PIN:
-                    self.library.toggle_pin()
+                case Action.FAVORITE if s.view == "library":
+                    await self.library.toggle_favorite()
+                case Action.FAVORITE:
+                    if s.now_playing().title:
+                        await self.favorite_key.toggle(s.now_playing().uri)
                 case Action.LEVEL_UP:
                     self.library.back()
                 case Action.FILTER_PREV | Action.FILTER_NEXT:
@@ -539,7 +542,7 @@ async def show_config_error(display: Display, error: ConfigError, windowed: bool
 
 async def render_screenshots(out_dir: Path) -> list[Path]:
     """Render every screen with mock data into ``out_dir``."""
-    from .mock import KITCHEN_CURRENT, MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_players, mock_queue
+    from .mock import KITCHEN_CURRENT, MOCK_FAVORITES, MOCK_SELF_ID, MockSendspin, load_mock_covers, mock_library, mock_players, mock_queue
 
     out_dir.mkdir(parents=True, exist_ok=True)
     renderer = Renderer()
@@ -570,6 +573,8 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s = base()
     MockSendspin(s).load_static(0, playing=True)
     s.update(shuffle=True, repeat="all")
+    s.self_track = (s.title, MOCK_FAVORITES[0])
+    s.favorites.put(MOCK_FAVORITES, True)
     shot("03_now_playing", s)
 
     s = base()
@@ -615,6 +620,7 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
         s.update(api_status="connected", self_player_id=MOCK_SELF_ID, active_player_id=active)
         s.players = mock_players()
         load_mock_covers(s)
+        s.favorites.put(MOCK_FAVORITES, True)
         return s
 
     s = remote_base("kitchen")
@@ -643,16 +649,15 @@ async def render_screenshots(out_dir: Path) -> list[Path]:
     s.update(view="library")
     s.library_stack[:] = [root_page()]
     s.library_stack[0].selected = 1
-    s.pins = [mock_library()["album"][1].to_pin()]
     shot("24_library_root", s)
 
     s = remote_base(None)
     lib = mock_library()
     album = lib["album"][2]
-    s.pins = [album.to_pin()]
     tracks = [t for t in lib["track"] if t.subtitle.endswith(album.title)]
     page = ListPage(album.title, "item", parent=album, items=[detail_header(album), *album_actions(), *tracks], done=True)
     page.selected, page.top = 3, 0
+    s.favorites.put([album.uri, tracks[1].uri], True)
     s.library_stack[:] = [root_page(), ListPage("ALBUMS", "lib:album", items=lib["album"], done=True), page]
     s.update(view="library")
     shot("25_library_album", s)

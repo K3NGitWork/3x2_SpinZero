@@ -14,6 +14,7 @@ from collections.abc import Callable
 from PIL import Image, ImageDraw
 
 from .control import REPEAT_CYCLE
+from .favorites import FAVORITE_CHANGED
 from .library import FILTERS, LibItem, album_actions, all_tracks_row
 from .queue import QueueRow
 from .sound import DSP_CHANGED, SoundSettings
@@ -80,6 +81,9 @@ class MockSendspin:
             artwork_version=s.artwork_version + 1,
             last_track=f"{title} · {artist}",
         )
+        me = s.players.get(MOCK_SELF_ID)
+        if me is not None:
+            me.uri = track_uri(title)
 
     def _advance(self, step: int) -> None:
         self._load(self._index + step, playing=self._state.playback == "playing")
@@ -132,18 +136,26 @@ class MockSendspin:
 MOCK_SELF_ID = "spinzero-mock"
 
 
+def track_uri(title: str | None) -> str:
+    return f"mock://track/{title}" if title else ""
+
+
+MOCK_FAVORITES = (track_uri(TRACKS[0][0]), "mock://artist/Aino Vesala", "mock://album/Low Tide", "mock://playlist/sunday", "mock://radio/harbour")
+
+
 def mock_players() -> dict[str, Player]:
     """Five players: this device, a playing kitchen, a synced pair, an idle and an offline player."""
     now = time.monotonic()
     title, artist, _album, duration, _colors = TRACKS[1]
     players = [
-        Player(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS), provider="filesystem_local"),
+        Player(MOCK_SELF_ID, "SpinZero", volume=60, queue_id=MOCK_SELF_ID, queue_index=0, queue_size=len(TRACKS), provider="filesystem_local",
+             uri=track_uri(TRACKS[0][0])),
         Player("kitchen", "Kitchen", playback="playing", volume=35, queue_id="kitchen", title=title, artist=artist,
              image_url="mock://1", duration_ms=duration, elapsed_ms=95_000, elapsed_at=now, shuffle=True,
-             queue_index=KITCHEN_CURRENT, queue_size=KITCHEN_QUEUE_LEN, provider="plex"),
+             queue_index=KITCHEN_CURRENT, queue_size=KITCHEN_QUEUE_LEN, provider="plex", uri=track_uri(title)),
         Player("living", "Living room", playback="paused", volume=50, group_volume=45, members=["living", "dining"], queue_id="living",
              title=TRACKS[2][0], artist=TRACKS[2][1], image_url="mock://2", duration_ms=TRACKS[2][3], elapsed_ms=30_000, elapsed_at=now,
-             provider="spotify"),
+             provider="spotify", uri=track_uri(TRACKS[2][0])),
         Player("dining", "Dining room", playback="paused", volume=40, synced_to="living"),
         Player("bedroom", "Bedroom", volume=20, powered=False),
         Player("office", "Office", available=False),
@@ -225,6 +237,7 @@ class MockMA:
         self._queues = {pid: mock_queue(pid) for pid in (MOCK_SELF_ID, "kitchen")}
         self._next_id = 0
         self._sound: dict[str, SoundSettings] = {"kitchen": SoundSettings(bass=3, treble=-2, loudness=True)}
+        self._favorites = set(MOCK_FAVORITES)
         self.on_update: Callable[[str | None], None] | None = None
 
     def _updated(self, queue_id: str | None = None) -> None:
@@ -239,8 +252,17 @@ class MockMA:
         await asyncio.sleep(self._delay)
         load_mock_covers(s)
         s.players = mock_players()
+        s.players[MOCK_SELF_ID].uri = track_uri(s.title)
         s.update(api_status="connected", api_error=None)
         self._updated()
+        lookups = asyncio.create_task(self._look_up_favorites())
+        try:
+            await self._serve()
+        finally:
+            lookups.cancel()
+
+    async def _serve(self) -> None:
+        s = self._state
         while True:
             await self._wake.wait()
             self._wake.clear()
@@ -278,6 +300,7 @@ class MockMA:
         title, artist, _album, duration, _colors = TRACKS[(index + step) % len(TRACKS)]
         player.title, player.artist, player.duration_ms = title, artist, duration
         player.image_url = f"mock://{(index + step) % len(TRACKS)}"
+        player.uri = track_uri(title)
         player.set_elapsed(0)
         self._state.touch()
 
@@ -323,13 +346,15 @@ class MockMA:
         s = self._state
         if source_player_id == s.self_ma_player_id:  # this device plays what Sendspin says
             source.title, source.artist, source.duration_ms = s.title, s.artist, s.duration_ms
+            source.uri = track_uri(s.title)
             source.set_elapsed(s.position_ms())
             source.playback = s.playback
-        for field_name in ("title", "artist", "image_url", "duration_ms", "shuffle", "repeat"):
+        for field_name in ("title", "artist", "image_url", "duration_ms", "shuffle", "repeat", "uri"):
             setattr(target, field_name, getattr(source, field_name))
         target.set_elapsed(source.position_ms())
         target.playback = "playing"
         source.playback, source.title, source.artist, source.image_url = "stopped", None, None, None
+        source.uri = ""
         self._state.touch()
         return True
 
@@ -341,7 +366,7 @@ class MockMA:
         if source == "recent":
             return lib["track"][:2] + lib["album"][2:3] + lib["radio"][:1], True
         if source == "favorites":
-            items = [i for t in FILTERS[1:] for i in lib.get(t, [])[:2]]
+            items = [i for t in FILTERS[1:] for i in lib.get(t, []) if i.uri in self._favorites]
             return [i for i in items if flt in ("all", i.media_type)], True
         if source.startswith("lib:"):
             return lib.get(source[4:], []), True
@@ -361,12 +386,6 @@ class MockMA:
             return [t for t in lib["track"] if t.subtitle.startswith(parent.title)], True
         return [], True
 
-    async def resolve(self, item: LibItem) -> LibItem:
-        found = next((i for items in mock_library().values() for i in items if i.uri == item.uri), None)
-        if found is None:
-            raise LookupError(item.uri)
-        return found
-
     async def search(self, text: str, flt: str) -> list[LibItem]:
         await asyncio.sleep(MOCK_DELAY_S)
         needle = text.lower()
@@ -376,16 +395,41 @@ class MockMA:
         if option == "replace" and item.media_type == "track":
             player = self._player(player_id)
             player.title, player.artist = item.title, item.subtitle.split(" · ")[0]
-            player.image_url, player.playback = item.image_url, "playing"
+            player.image_url, player.playback, player.uri = item.image_url, "playing", item.uri
             player.set_elapsed(0)
             player.duration_ms = 200_000
             self._state.touch()
+        return True
+
+    # -- favorites ---------------------------------------------------------------
+
+    async def _look_up_favorites(self) -> None:
+        book = self._state.favorites
+        while True:
+            await book.event.wait()
+            book.event.clear()
+            await asyncio.sleep(MOCK_DELAY_S)
+            while book.wanted:
+                uri, _ = book.wanted.popitem()
+                book.put([uri], uri in self._favorites)
+            self._state.touch()
+
+    async def favorite_state(self, uri: str) -> bool | None:
+        await asyncio.sleep(MOCK_DELAY_S)
+        return uri in self._favorites
+
+    async def set_favorite(self, uri: str, favorite: bool) -> bool:
+        await asyncio.sleep(MOCK_DELAY_S)
+        (self._favorites.add if favorite else self._favorites.discard)(uri)
+        self._state.favorites.put([uri], favorite)
+        self._updated(f"{FAVORITE_CHANGED}{uri}")
         return True
 
     # -- queue -------------------------------------------------------------------
 
     def _set_current(self, player: Player, row: QueueRow) -> None:
         player.title, player.artist, player.duration_ms = row.title, row.subtitle, row.duration_s * 1000
+        player.uri = row.uri
         player.set_elapsed(0)
         player.playback = "playing"
         self._updated()

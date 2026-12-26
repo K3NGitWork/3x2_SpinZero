@@ -1,7 +1,6 @@
 """The Library screen: home, browse and search as one drill-down list.
 
-The top level holds Search, Pinned, Recently played, Favorites, Library and
-Services. Opening a row pushes a :class:`ListPage` on ``AppState.library_stack``;
+The top level holds Search, Recently played, Favorites, Library and Services. Opening a row pushes a :class:`ListPage` on ``AppState.library_stack``;
 Esc / Backspace pops it. Pages load from Music Assistant 50 rows at a time as
 the selection nears the end, and a page load that arrives after the user moved
 on is dropped (``generation``).
@@ -9,7 +8,8 @@ on is dropped (``generation``).
 Key 5 follows the row: open folders, albums, artists and playlists; play an
 album's Play row; shuffle its Shuffle row; play a track (or radio, episode)
 now, replacing the queue. Holding 5 adds a track to the end of the queue. N
-plays next, P pins / unpins (pins live on this device, see :mod:`pins`).
+plays next, L adds the row to the Music Assistant favorites or removes it (see
+:mod:`favorites`).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from .pins import MAX_PINS, PinStore
+from .favorites import FAVORITE_CHANGED, FavoriteKey
 from .state import AppState
 
 if TYPE_CHECKING:
@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 PAGE = 50
 LOAD_AHEAD = 5  # load the next page when the selection is this close to the end
 SEARCH_DELAY_S = 0.3  # search after the last key
+REFRESH_DELAY_S = 0.3  # reload an open Favorites list after the last change
 LOAD_TIMEOUT_S = 15  # a list that takes longer is asked for again, once
 
 # media types that start playback when chosen, and those that open a list
@@ -43,12 +44,11 @@ FILTER_LABELS = {
 }
 FILTERED_SOURCES = frozenset({"favorites", "search"})
 
-# title, icon, source, subtitle (Pinned gets its subtitle from the pins when drawn)
+# title, icon, source, subtitle
 ROOT: tuple[tuple[str, str, str, str], ...] = (
     ("Search…", "search", "search", ""),
-    ("Pinned", "pin", "pinned", ""),
     ("Recently played", "clock", "recent", "Everywhere"),
-    ("Favorites", "star", "favorites", "Artists, albums, tracks, radio…"),
+    ("Favorites", "heart", "favorites", "Artists, albums, tracks, radio…"),
     ("Library", "disc", "library", "Artists, albums, tracks, radio…"),
     ("Services", "cloud", "services", "Spotify, Tidal, local files…"),
 )
@@ -129,18 +129,6 @@ class LibItem:
     def height(self) -> int:
         """Row height in px: 14 for a search group label, 28 for every other row."""
         return HEADING_H if self.kind == "heading" else ROW_H
-
-    @property
-    def pinnable(self) -> bool:
-        return self.kind == "media" and bool(self.uri)
-
-    def to_pin(self) -> dict[str, str]:
-        return {"title": self.title, "subtitle": self.subtitle, "media_type": self.media_type, "uri": self.uri, "image_url": self.image_url or ""}
-
-    @classmethod
-    def from_pin(cls, d: dict[str, str]) -> LibItem:
-        return cls(d["title"], d["subtitle"], "media", d["media_type"], d["uri"], image_url=d["image_url"] or None, icon=d["media_type"])
-
 
 @dataclass
 class ListPage:
@@ -264,19 +252,8 @@ def with_headings(items: list[LibItem]) -> list[LibItem]:
     return out
 
 
-def pinned_subtitle(pins: list[dict[str, str]]) -> str:
-    """The Pinned row's second line: ``4 of 9 · Night drive, Saltglass…``."""
-    if not pins:
-        return "Nothing pinned yet · P pins"
-    return f"{len(pins)} of {MAX_PINS} · " + ", ".join(p["title"] for p in pins)
-
-
-def is_pinned(pins: list[dict[str, str]], item: LibItem) -> bool:
-    return bool(item.uri) and any(p["uri"] == item.uri for p in pins)
-
-
 def root_page() -> ListPage:
-    """The top level: Search, Pinned, Recently played, Favorites, Library, Services."""
+    """The top level: Search, Recently played, Favorites, Library, Services."""
     items = [
         LibItem(t, sub, kind="folder" if src != "search" else "action", source=src, action="search" if src == "search" else "", icon=icon)
         for t, icon, src, sub in ROOT
@@ -293,13 +270,13 @@ def library_page() -> ListPage:
 class LibraryScreen:
     """Key actions of the Library screen. Music Assistant calls go through ``remote``."""
 
-    def __init__(self, state: AppState, remote: Remote, pins: PinStore | None = None) -> None:
+    def __init__(self, state: AppState, remote: Remote) -> None:
         self._state = state
         self._remote = remote
-        self._pins = pins or PinStore()
+        self._favorite_key = FavoriteKey(state, remote)
+        self._refresh_task: asyncio.Task[None] | None = None
         self._search_task: asyncio.Task[None] | None = None
         self._loads: set[asyncio.Task[None]] = set()
-        state.pins = self._pins.load()
 
     # -- navigation --------------------------------------------------------
 
@@ -432,11 +409,6 @@ class LibraryScreen:
         self._load(page)
 
     def _load(self, page: ListPage) -> None:
-        if page.source == "pinned":
-            page.items = [LibItem.from_pin(p) for p in self._state.pins]
-            page.done = True
-            self._state.touch()
-            return
         page.loading = True
         self._state.touch()
         task = asyncio.get_running_loop().create_task(self._load_page(page, page.generation, len(page.items)))
@@ -477,6 +449,44 @@ class LibraryScreen:
                 logger.info("Loading %s took over %d s, asking again", page.source, LOAD_TIMEOUT_S)
         raise AssertionError("unreachable")
 
+    def sync(self, changed: str | None = None) -> None:
+        """A favorite changed (here or elsewhere): bring an open Favorites list up to date."""
+        if changed is None or not changed.startswith(FAVORITE_CHANGED):
+            return
+        if not any(p.source == "favorites" for p in self._state.library_stack):
+            return
+        if self._refresh_task is not None:
+            self._refresh_task.cancel()
+        self._refresh_task = asyncio.get_running_loop().create_task(self._refresh_favorites())
+
+    async def _refresh_favorites(self) -> None:
+        """Load the rows of the Favorites list again, keeping the selected one selected."""
+        await asyncio.sleep(REFRESH_DELAY_S)
+        page = next((p for p in self._state.library_stack if p.source == "favorites"), None)
+        if page is None:
+            return
+        gen, done = page.generation, False
+        items: list[LibItem] = []
+        try:
+            while not done and len(items) < max(1, len(page.items)):
+                more, done = await self._fetch(page, len(items))
+                items += more
+        except Exception as exc:  # noqa: BLE001 - the rows on screen stay
+            logger.warning("Refreshing the favorites failed: %s", exc)
+            return
+        if page.generation != gen:
+            return
+        selected = page.selected_item()
+        page.generation += 1  # a page load still on its way is out of date
+        page.items, page.done, page.loading, page.error = items, done, False, None
+        uris = [i.uri for i in items]
+        if selected is not None and selected.uri in uris:
+            page.selected = uris.index(selected.uri)
+        else:
+            page.selected = max(0, min(page.selected, len(items) - 1))
+        page.top = fit_top(items, page.selected, page.top, list_height(page))
+        self._state.touch()
+
     def retry(self) -> bool:
         """5 on a list that failed to load: load it again. False when there is nothing to retry."""
         page = self.page
@@ -499,9 +509,6 @@ class LibraryScreen:
         elif item.kind == "action":
             await self._play(page.parent or item, "replace", shuffle=item.action == "shuffle")
         elif item.opens:
-            item = await self._resolve(item)
-            if item is None:
-                return
             if item.kind == "folder":
                 source = item.source or "library"
                 parent = item.payload if isinstance(item.payload, LibItem) else item  # All tracks: the artist
@@ -526,38 +533,11 @@ class LibraryScreen:
         if item is not None and item.kind == "media":
             await self._play(item, "next")
 
-    def toggle_pin(self) -> None:
-        """P: pin or unpin the selected item (kept on this device)."""
-        s = self._state
+    async def toggle_favorite(self) -> None:
+        """L: add the selected item to the favorites, or remove it. Folders and actions: nothing."""
         item = self.page.selected_item()
-        if item is None or not item.pinnable:
-            return
-        pins = [p for p in s.pins if p["uri"] != item.uri]
-        if len(pins) < len(s.pins):
-            s.show_toast("Unpinned")
-        elif len(pins) >= MAX_PINS:
-            s.show_toast(f"{MAX_PINS} pins already · unpin one first", problem=True)
-            return
-        else:
-            pins.append(item.to_pin())
-            s.show_toast("Pinned")
-        s.pins = pins
-        self._pins.save(pins)
-        if self.page.source == "pinned":
-            self.page.items = [LibItem.from_pin(p) for p in pins]
-            self.page.selected = min(self.page.selected, max(0, len(pins) - 1))
-        s.touch()
-
-    async def _resolve(self, item: LibItem) -> LibItem | None:
-        """A pin stores only the uri: look the full item up before opening it."""
-        if item.payload is not None or item.kind != "media":
-            return item
-        try:
-            return await self._remote.resolve(item)
-        except Exception as exc:  # noqa: BLE001 - shown as a toast
-            logger.warning("Cannot open %s: %s", item.uri, exc)
-            self._state.show_toast("Not found in Music Assistant", problem=True)
-            return None
+        if item is not None and item.kind == "media" and item.uri:
+            await self._favorite_key.toggle(item.uri)
 
     async def _play(self, item: LibItem, option: str, *, shuffle: bool = False) -> None:
         s = self._state

@@ -4,7 +4,8 @@ Network clients and the input task write here; the UI only reads. Every write
 goes through :meth:`AppState.update` (or :meth:`AppState.touch`), which bumps a
 version number and wakes the render loop, so nothing is drawn unless something
 changed. One exception: asking :class:`ImageCache` for a cover that is not
-there yet queues it for the API task to fetch (the UI asks for what it shows).
+there yet queues it for the API task to fetch (the UI asks for what it shows),
+and :class:`~spinzero.favorites.FavoriteBook` does the same for favorites.
 
 Two sources feed it: Sendspin (this device as a speaker: audio, now playing,
 its own volume) and the Music Assistant API (every player; library, queues and
@@ -20,6 +21,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from .favorites import FavoriteBook
 from .queue import QueueList
 from .sound import SoundView
 
@@ -79,6 +81,7 @@ class Player:
     shuffle: bool = False
     repeat: Repeat = "off"
     provider: str = ""  # the Music Assistant provider domain the current track plays from
+    uri: str = ""  # the current track's Music Assistant uri
 
     @property
     def queue_key(self) -> str:
@@ -134,6 +137,8 @@ class NowPlaying:
     art_key: tuple  # changes when the art changes (render caches)
     remote: bool  # another player, controlled over the API
     provider: str = ""  # where the track plays from (filesystem_local, spotify…), "" when unknown
+    uri: str = ""  # the track's Music Assistant uri, "" when unknown
+    favorite: bool = False
 
 
 class ImageCache:
@@ -291,7 +296,8 @@ class AppState:
     library_stack: list[ListPage] = field(default_factory=list)  # Library screen: the drill-down, top level first
     search_text: str = ""
     search_focus: bool = False  # keys type into the search field
-    pins: list[dict[str, str]] = field(default_factory=list)  # pinned Library items, in pin order
+    favorites: FavoriteBook = field(default_factory=FavoriteBook, repr=False)  # what Music Assistant says is a favorite
+    self_track: tuple[str | None, str] = (None, "")  # this device's track: its title, and its uri from the API
     sound: SoundView = field(default_factory=SoundView)  # Sound screen: the speaker being edited
     queue: QueueList = field(default_factory=QueueList)  # Queue screen: the loaded part of the active player's queue
     images: ImageCache = field(default_factory=ImageCache, repr=False)
@@ -441,6 +447,7 @@ class AppState:
 
     def now_playing(self, now: float | None = None) -> NowPlaying:
         if self.active_is_self:
+            uri = self.self_uri
             return NowPlaying(
                 title=self.title,
                 artist=self.artist,
@@ -457,6 +464,8 @@ class AppState:
                 art_key=("self", self.artwork_version),
                 remote=False,
                 provider=self_player.provider if (self_player := self.players.get(self.self_ma_player_id or "")) and self.title else "",
+                uri=uri,
+                favorite=bool(self.favorites.get(uri)),
             )
         player = self.active_player
         assert player is not None
@@ -477,7 +486,20 @@ class AppState:
             art_key=("player", player.image_url, art is not None),
             remote=True,
             provider=player.provider,
+            uri=player.uri,
+            favorite=bool(self.favorites.get(player.uri)),
         )
+
+    @property
+    def self_uri(self) -> str:
+        """The uri of the track playing here. While the API is down, the last one it named, if that still plays."""
+        if not self.title:
+            return ""
+        me = self.players.get(self.self_ma_player_id or "")
+        if me is not None:
+            return me.uri
+        title, uri = self.self_track
+        return uri if title == self.title else ""
 
     @property
     def login_open(self) -> bool:

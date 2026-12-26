@@ -30,6 +30,7 @@ import aiohttp
 from PIL import Image, UnidentifiedImageError
 
 from .config import MA_DEFAULT_PORT, MusicAssistantConfig, bracket_ipv6, normalize_ma_url
+from .favorites import FAVORITE_CHANGED, split_uri
 from .library import FILTERS, PAGE, PROVIDER_ORDER, LibItem, album_actions, all_tracks_row
 from .ma_auth import TOKEN_NAME, StoredLogin, TokenStore, looks_like_home_assistant_token
 from .queue import QueueRow
@@ -62,6 +63,8 @@ PAGED_LISTING_SCHEMA = {
     "browse": 94,
 }
 GROUP_MUTE_SCHEMA = 101  # players/cmd/group_volume_mute
+FAVORITE_USER_SCHEMA = 101  # favorites per user, music/favorites/set_item, and an event for each change
+FAVORITE_TIMEOUT_S = 30  # adding an item from outside the library looks its details up online first
 
 
 class MAService:
@@ -301,14 +304,20 @@ class MAService:
                 client.subscribe(self._on_change, (EventType.QUEUE_ADDED, EventType.QUEUE_UPDATED, EventType.QUEUE_TIME_UPDATED)),
                 client.subscribe(self._on_queue_items, EventType.QUEUE_ITEMS_UPDATED),
                 client.subscribe(self._on_dsp, EventType.PLAYER_DSP_CONFIG_UPDATED),
+                client.subscribe(self._on_favorite, EventType.FAVORITE_UPDATED),
+                client.subscribe(self._on_library_item, EventType.MEDIA_ITEM_UPDATED),
+                client.subscribe(self._on_library_item_deleted, EventType.MEDIA_ITEM_DELETED),
             ]
+            self._state.favorites.clear()  # they may have changed while we were away
             self._state.update(api_status="connected", api_error=None)
             self._sync_players()
-            images = asyncio.create_task(self._fetch_images())
+            self._favorite_changed("")
+            background = [asyncio.create_task(self._fetch_images()), asyncio.create_task(self._look_up_favorites())]
             try:
                 await listen
             finally:
-                images.cancel()
+                for task in background:
+                    task.cancel()
                 for unsub in unsubscribe:
                     with contextlib.suppress(Exception):
                         unsub()
@@ -363,6 +372,9 @@ class MAService:
             if player is not None:
                 players[player.player_id] = player
         self._state.players = players
+        me = players.get(self._state.self_ma_player_id or "")
+        if me is not None:
+            self._state.self_track = (self._state.title, me.uri)
         self._check_active_player()
         self._state.touch()
         if self.on_update is not None:
@@ -418,6 +430,117 @@ class MAService:
             logger.debug("Cover %s failed: %s", url, exc)
             return None
         return await asyncio.to_thread(decode_image, data, size)
+
+    # -- favorites -----------------------------------------------------------
+
+    def _favorite_changed(self, uri: str) -> None:
+        self._state.touch()
+        if self.on_update is not None:
+            self.on_update(f"{FAVORITE_CHANGED}{uri}")
+
+    def _on_favorite(self, event: Any) -> None:
+        """This user's favorite changed, here or in another client (servers with favorites per user)."""
+        uri = str(_field(event.data, "uri") or event.object_id or "")
+        if not uri:
+            return
+        book = self._state.favorites
+        book.put([uri], _field(event.data, "favorite") is True)
+        book.want(uri)  # the event names the library item only: learn its other uris too
+        self._favorite_changed(uri)
+
+    def _on_library_item(self, event: Any) -> None:
+        """Older servers have one favorite flag for everyone, sent with the library item itself."""
+        if self._schema() < FAVORITE_USER_SCHEMA:
+            self._learn_library_item(event, favorite=_field(event.data, "favorite") is True)
+
+    def _on_library_item_deleted(self, event: Any) -> None:
+        self._learn_library_item(event, favorite=False)
+
+    def _learn_library_item(self, event: Any, *, favorite: bool) -> None:
+        book = self._state.favorites
+        uris = {str(event.object_id or ""), *item_uris(event.data)} - {""}
+        # a library sync sends thousands of these: only react to a change
+        if favorite and any(book.known.get(u) is not True for u in uris) or not favorite and any(book.known.get(u) for u in uris):
+            book.put(uris, favorite)
+            self._favorite_changed(str(event.object_id or ""))
+
+    async def _look_up_favorites(self) -> None:
+        """Look up the rows and tracks the UI asked for, one at a time."""
+        book = self._state.favorites
+        while True:
+            await book.event.wait()
+            book.event.clear()
+            while book.wanted:
+                uri = next(reversed(book.wanted))  # newest first: what is on screen now
+                try:
+                    done = await asyncio.wait_for(self._favorite_lookup(uri), FAVORITE_TIMEOUT_S)
+                except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
+                    logger.debug("Favorite state of %s unknown: %r", uri, exc)
+                    book.fail(uri)
+                    continue
+                if done is not None:
+                    book.wanted.pop(uri, None)
+                    self._state.touch()
+
+    async def _favorite_lookup(self, uri: str) -> bool | None:
+        """Whether Music Assistant has ``uri`` as a favorite; None when it changed while asking.
+
+        Only library items can be favorites, so an item outside the library is none.
+        """
+        book = self._state.favorites
+        revision = book.revision
+        item = await self._library_item(uri)
+        if book.revision != revision:
+            return None
+        favorite = item is not None and item.favorite is True
+        book.put({uri, *item_uris(item)}, favorite)
+        return favorite
+
+    async def _library_item(self, uri: str) -> Any:
+        """The library item behind a library or provider uri, or None."""
+        from music_assistant_models.enums import MediaType
+
+        provider, media_type, item_id = split_uri(uri)
+        return await self._music().get_library_item_by_prov_id(MediaType(media_type), item_id, provider)
+
+    async def favorite_state(self, uri: str) -> bool | None:
+        """Ask Music Assistant whether ``uri`` is a favorite; None when it does not answer."""
+        try:
+            item = await asyncio.wait_for(self._library_item(uri), FAVORITE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 - the caller says so
+            logger.warning("Favorite state of %s unknown: %r", uri, exc)
+            return None
+        return item is not None and item.favorite is True
+
+    async def set_favorite(self, uri: str, favorite: bool) -> bool:
+        """Add an item to the favorites or remove it. Adding also puts it in the library. True when done."""
+        from music_assistant_client.exceptions import MusicAssistantClientException
+        from music_assistant_models.errors import MusicAssistantError
+
+        try:
+            await asyncio.wait_for(self._write_favorite(uri, favorite), FAVORITE_TIMEOUT_S)
+        except TimeoutError:
+            logger.warning("Music Assistant did not answer when changing the favorite %s", uri)
+            self._state.show_toast("No answer from Music Assistant", problem=True)
+            self._state.favorites.want(uri)  # it may have worked after all
+            return False
+        except (MusicAssistantError, MusicAssistantClientException, aiohttp.ClientError, OSError) as exc:
+            logger.warning("Music Assistant refused to change the favorite %s: %s", uri, exc)
+            text = "Not connected to Music Assistant" if self._client is None else "Music Assistant refused that"
+            self._state.show_toast(text, problem=True)
+            return False
+        return True
+
+    async def _write_favorite(self, uri: str, favorite: bool) -> None:
+        m = self._music()
+        if favorite:
+            await m.add_item_to_favorites(uri)
+        elif self._schema() >= FAVORITE_USER_SCHEMA:
+            await m.set_item_favorite(uri, None)  # None clears it; False would be a dislike
+        else:
+            item = await self._library_item(uri)
+            if item is not None:
+                await m.remove_item_from_favorites(item.media_type, item.item_id)
 
     # -- commands for other players -------------------------------------------
 
@@ -503,6 +626,9 @@ class MAService:
     # -- library -------------------------------------------------------------
 
     def _item(self, item: Any) -> LibItem:
+        if getattr(item, "provider", "") == "library" and hasattr(item, "favorite"):
+            # other items (mappings, provider results) do not reliably say: the UI asks for those it shows
+            self._state.favorites.put(item_uris(item), item.favorite is True)
         return lib_item_from_ma(item, self._image_url(item))
 
     def _image_url(self, item: Any) -> str | None:
@@ -604,10 +730,6 @@ class MAService:
         if offset == 0 or key not in self._unpaged:
             self._unpaged = {key: list(await call(*args))}  # only the list being scrolled is kept
         return self._unpaged[key][offset : offset + PAGE]
-
-    async def resolve(self, item: LibItem) -> LibItem:
-        """A pinned item (only its uri is kept) as a full item, so it can be opened."""
-        return self._item(await self._music().get_item_by_uri(item.uri))
 
     async def search(self, text: str, flt: str) -> list[LibItem]:
         """Results from the library and every service, grouped by type."""
@@ -711,6 +833,24 @@ def decode_image(data: bytes, size: int) -> Image.Image | None:
     return img.resize((size, size), Image.LANCZOS) if size and side != size else img
 
 
+def _field(data: Any, name: str) -> Any:
+    """A field of event data, which arrives as a dict or as a model."""
+    return data.get(name) if isinstance(data, dict) else getattr(data, name, None)
+
+
+def item_uris(item: Any) -> set[str]:
+    """Every uri a library item goes by: its own, and one per provider mapping (by instance and by domain)."""
+    if item is None:
+        return set()
+    media_type = _enum(_field(item, "media_type"))
+    uris = {str(_field(item, "uri") or "")}
+    for m in _field(item, "provider_mappings") or []:
+        for provider in (_field(m, "provider_instance"), _field(m, "provider_domain")):
+            if provider and _field(m, "item_id"):
+                uris.add(f"{provider}://{media_type}/{_field(m, 'item_id')}")
+    return uris - {""}
+
+
 def _enum(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
@@ -742,6 +882,7 @@ def player_from_ma(player: Any, queues: dict[str, Any], absolute: Callable[[str 
     else:  # another source (AirPlay, Spotify Connect…): the scheme of what plays, spotify://track/…
         uri = str(getattr(media, "uri", "") or "")
         provider = uri.split("://")[0] if "://" in uri and not uri.startswith(("http", "library")) else ""
+    track_uri = str(getattr(getattr(current, "media_item", None), "uri", "") or getattr(media, "uri", "") or "")
     return Player(
         player_id=player.player_id,
         name=str(player.name),
@@ -772,6 +913,7 @@ def player_from_ma(player: Any, queues: dict[str, Any], absolute: Callable[[str 
         shuffle=bool(getattr(queue, "shuffle_enabled", False)) if queue is not None else False,
         repeat=repeat if repeat in ("off", "one", "all") else "off",  # type: ignore[arg-type]
         provider=provider,
+        uri=track_uri,
     )
 
 
